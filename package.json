@@ -1,0 +1,22 @@
+{
+  "name": "stockflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "StockFlow - Multi-tenant inventory and order management SaaS",
+  "workspaces": [
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "npm run dev --workspace @stockflow/web",
+    "build": "npm run build --workspace @stockflow/web",
+    "start": "npm run start --workspace @stockflow/web",
+    "lint": "npm run lint --workspace @stockflow/web",
+    "typecheck": "npm run typecheck --workspace @stockflow/web",
+    "test": "npm run test --workspace @stockflow/web",
+    "test:e2e": "npm run test:e2e --workspace @stockflow/web"
+  }
+}
