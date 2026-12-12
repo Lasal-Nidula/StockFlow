@@ -2,11 +2,11 @@
 
 ## 1. Status
 
-**Proposal — not approved, not implemented.**
+**Proposal — D1 and D3 confirmed; remaining decisions awaiting approval. Not implemented.**
 
 This document defines the authentication, session, membership, authorization, and
 tenant-isolation design for Phase 1. No Phase 1 code may be written until the
-decisions in section 3 are approved.
+overall design is approved.
 
 Phase 0 delivered structure only. Phase 1 introduces the first tenant-owned
 tables and the first authenticated endpoints, so it is the security-critical
@@ -56,6 +56,13 @@ phase of the project.
 | D8 | Audit retention | 12 months for auth events, 24 months for tenant audit events, archive before deletion. |
 
 D1 and D3 are the most consequential and are the two questions asked at review.
+
+### Decision log
+
+| Date | Decision | Outcome |
+| --- | --- | --- |
+| 2026-12-12 | D1 — authentication mechanism | **Confirmed:** first-party email/password with Argon2id, behind an `IdentityProvider` port. |
+| 2026-12-12 | D3 — onboarding model | **Confirmed:** self-serve registration plus email invitations; invitation-only mode remains configurable. |
 
 ## 4. D1 — Authentication mechanism
 
@@ -697,14 +704,20 @@ Phase 1 is complete only when:
 | Email deliverability | Locked-out users | Provider abstraction, retryable sends, support runbook. |
 | Scope growth | Delayed delivery | Fixed Phase 1 scope; MFA, SSO, and passkeys explicitly deferred. |
 
-## 20. Open questions for review
+## 20. Decisions and remaining questions
 
-1. D1: first-party credentials, managed OIDC, or a hybrid?
-2. D3: self-serve registration, invite-only, or admin-provisioned tenants?
-3. Must users belong to multiple tenants at launch? The design assumes yes.
-4. Session lifetimes: are 12 hours idle and 7 days absolute acceptable?
-5. Is TOTP MFA required before the first customer, or can it slip to the
+### Confirmed
+
+- **D1:** first-party email/password with Argon2id.
+- **D3:** self-serve registration plus email invitations.
+
+### Remaining questions for review
+
+1. Must users belong to multiple tenants at launch? The design assumes yes.
+2. Session lifetimes: are 12 hours idle and 7 days absolute acceptable?
+3. Is TOTP MFA required before the first customer, or can it slip to the
    production-readiness phase?
-6. Which email provider should production use?
+4. Which email provider should production use?
 
-No code will be written until these are answered and the design is approved.
+No code will be written until these are answered and the overall design is
+approved.
