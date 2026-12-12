@@ -1,0 +1,16 @@
+# Alembic migrations
+
+The migration environment uses asyncio and reads the database URL from
+environment-based application settings (`app.core.config`).
+
+```bash
+alembic upgrade head
+alembic revision --autogenerate -m "description"
+alembic downgrade -1
+```
+
+The initial `0001` revision is an intentional empty baseline. Business tables
+are introduced only after the corresponding development phase is approved.
+
+Never commit credentials to `alembic.ini`. See `docs/DATABASE_DESIGN.md` for
+modeling and migration rules.

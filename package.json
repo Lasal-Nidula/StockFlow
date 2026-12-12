@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "StockFlow - Multi-tenant inventory and order management SaaS",
+  "packageManager": "npm@11.17.0",
   "workspaces": [
     "apps/web"
   ],
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=24.15.0",
     "npm": ">=10.0.0"
   },
   "scripts": {
