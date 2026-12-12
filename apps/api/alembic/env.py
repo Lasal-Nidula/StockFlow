@@ -5,7 +5,8 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-import app.models  # noqa: F401  (registers future model metadata)
+import app.models  # noqa: F401  (registers shared model metadata)
+import app.modules.auth.models  # noqa: F401  (registers Phase 1 models)
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
@@ -16,7 +17,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Database credentials come from environment-based application settings.
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+config.set_main_option("sqlalchemy.url", get_settings().migration_database_url)
 
 target_metadata = Base.metadata
 

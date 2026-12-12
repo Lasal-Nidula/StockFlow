@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Workflow,
 } from "lucide-react";
+import Link from "next/link";
 
 import { SiteFooter } from "@/components/layout/site-footer";
 import { SiteHeader } from "@/components/layout/site-header";
@@ -52,9 +53,11 @@ const architecture = [
 
 const foundationChecks = [
   "Monorepo workspace with separate web and API applications",
+  "Email and password authentication with server-side sessions",
+  "Workspace registration, invitations, and membership roles",
+  "PostgreSQL row-level security for tenant-scoped data",
   "Environment-based configuration with no committed secrets",
   "PostgreSQL, async SQLAlchemy, and Alembic migration baseline",
-  "Docker Compose services with database health checks",
   "GitHub Actions quality gates for frontend and backend",
   "Pytest, Vitest, and Playwright test foundations",
 ] as const;
@@ -79,27 +82,30 @@ export default function Home() {
           />
           <div className="relative mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 lg:py-28">
             <Badge variant="outline" className="mb-6 bg-background/70">
-              Multi-tenant SaaS foundation
+              Identity and tenancy foundation
             </Badge>
             <h1 className="max-w-3xl font-heading text-4xl leading-tight font-semibold tracking-tight text-balance sm:text-5xl lg:text-6xl">
               Inventory and orders, designed for every tenant.
             </h1>
             <p className="mt-6 max-w-2xl text-lg leading-relaxed text-muted-foreground">
               StockFlow is a production-oriented foundation for inventory and
-              order management. This initialization phase establishes the
-              architecture, tooling, and quality gates before business features
-              are implemented.
+              order management. Phase 1 adds secure authentication, workspace
+              invitations, role-based access, and tenant isolation before the
+              business modules are implemented.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Button asChild size="lg">
-                <a href="#system-status">
-                  View system status
+                <Link href="/register">
+                  Create your workspace
                   <ArrowRight aria-hidden="true" />
-                </a>
+                </Link>
               </Button>
               <Button asChild size="lg" variant="outline">
-                <a href="#foundation">Explore the foundation</a>
+                <Link href="/login">Sign in</Link>
+              </Button>
+              <Button asChild size="lg" variant="ghost">
+                <a href="#system-status">View system status</a>
               </Button>
             </div>
 
@@ -155,8 +161,8 @@ export default function Home() {
               </h2>
               <p className="mt-3 max-w-xl text-muted-foreground">
                 The API health indicator calls the backend liveness endpoint.
-                Business endpoints and authentication are intentionally not
-                implemented in this phase.
+                Authentication, workspace, and membership endpoints are
+                available in Phase 1.
               </p>
 
               <div className="mt-8 grid gap-3">

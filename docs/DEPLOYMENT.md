@@ -31,8 +31,10 @@ Never reuse production credentials or data in staging.
 cp .env.example .env
 ```
 
-Replace `POSTGRES_PASSWORD` and any other placeholders. The Compose file fails
-fast when the database password is missing.
+Replace `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, and any other
+placeholders. Compose fails fast when either database password is missing. The
+PostgreSQL init scripts create the `stockflow_app` runtime role; the owner role
+applies migrations.
 
 ### 3.2 Start
 
@@ -55,10 +57,12 @@ check. The web development target bind-mounts source and keeps a named
 ### 3.3 Migrations
 
 ```bash
-docker compose exec api alembic upgrade head
+docker compose run --rm api alembic upgrade head
 ```
 
-The baseline migration is empty; it establishes the revision chain.
+Migrations connect with `DATABASE_MIGRATION_URL` (owner role). The API itself
+connects with `DATABASE_URL` (`stockflow_app`), which cannot bypass RLS. Applying
+migrations as the runtime role is unsupported.
 
 ### 3.4 Validate configuration
 
@@ -91,8 +95,8 @@ make dev-api
 make dev-web
 ```
 
-The API liveness endpoint does not require PostgreSQL. Start PostgreSQL before
-applying migrations or adding database-backed features.
+The API health endpoint does not require PostgreSQL. Registration, login,
+sessions, and tenant endpoints require a migrated database and the runtime role.
 
 ## 5. Production image builds
 
@@ -193,18 +197,22 @@ Federation. Long-lived service-account JSON keys are prohibited.
 
 Use Secret Manager references for:
 
-- `DATABASE_URL`
+- `DATABASE_URL` (runtime role)
+- `DATABASE_MIGRATION_URL` (migration owner, injected only into the migration job)
 - Future `SECRET_KEY`
 - Any third-party API credentials
 
-Runtime settings such as `ENVIRONMENT=production`, `LOG_LEVEL=INFO`, and
+Runtime settings such as `ENVIRONMENT=production`, `LOG_LEVEL=INFO`,
+`APP_PUBLIC_URL=https://app.example.com`, and
 `CORS_ORIGINS=https://app.example.com` are non-secret configuration.
 
 Production requirements:
 
 - `DOCUMENTS_ENABLED=false` unless access is explicitly controlled.
-- TLS only.
+- TLS only, `COOKIE_SECURE=true`, `SESSION_COOKIE_NAME=__Host-stockflow_session`,
+  and an HTTPS `APP_PUBLIC_URL`. Startup fails otherwise.
 - Explicit CORS origins; no wildcards with credentials.
+- A reviewed email provider; the default console transport is development-only.
 - Least-privilege Cloud Run service accounts.
 - Separate database roles for migrations and runtime.
 - Structured logs exported to Cloud Logging.

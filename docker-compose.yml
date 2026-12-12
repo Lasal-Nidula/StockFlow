@@ -8,6 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-stockflow}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}
       POSTGRES_DB: ${POSTGRES_DB:-stockflow}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in the root .env file}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -38,10 +39,17 @@ services:
       DEBUG: ${DEBUG:-false}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DOCUMENTS_ENABLED: ${DOCUMENTS_ENABLED:-true}
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-stockflow}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}@postgres:5432/${POSTGRES_DB:-stockflow}
+      DATABASE_URL: postgresql+asyncpg://stockflow_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in the root .env file}@postgres:5432/${POSTGRES_DB:-stockflow}
+      DATABASE_MIGRATION_URL: postgresql+asyncpg://${POSTGRES_USER:-stockflow}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env file}@postgres:5432/${POSTGRES_DB:-stockflow}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3000}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-self_serve}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      EMAIL_FROM: ${EMAIL_FROM:-no-reply@stockflow.local}
+      PASSWORD_MIN_LENGTH: ${PASSWORD_MIN_LENGTH:-12}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:

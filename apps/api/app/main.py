@@ -34,7 +34,7 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         description=(
             "Multi-tenant inventory and order management API. "
-            "Initialization phase: only the health endpoint is available."
+            "Phase 1 provides identity, tenant membership, and isolation primitives."
         ),
         docs_url=settings.docs_url,
         redoc_url=settings.redoc_url,
@@ -44,7 +44,15 @@ def create_app() -> FastAPI:
             {
                 "name": "Health",
                 "description": "Process liveness information.",
-            }
+            },
+            {
+                "name": "Auth",
+                "description": "Registration, sessions, passwords, and invitations.",
+            },
+            {
+                "name": "Tenants",
+                "description": "Tenant members, roles, audit, and settings.",
+            },
         ],
     )
 
@@ -56,10 +64,11 @@ def create_app() -> FastAPI:
         allow_headers=[
             "Authorization",
             "Content-Type",
+            "X-CSRF-Token",
             settings.request_id_header,
             settings.tenant_header,
         ],
-        expose_headers=[settings.request_id_header],
+        expose_headers=[settings.request_id_header, "Retry-After"],
     )
     application.add_middleware(
         RequestContextMiddleware,

@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -24,12 +24,66 @@ class AppError(Exception):
         code: str = "application_error",
         status_code: int = 400,
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code
         self.status_code = status_code
         self.details = details
+        self.headers = headers
+
+
+class UnauthorizedError(AppError):
+    """The request is missing a valid, active session."""
+
+    def __init__(
+        self,
+        message: str = "Authentication is required.",
+        *,
+        code: str = "unauthorized",
+    ) -> None:
+        super().__init__(message, code=code, status_code=status.HTTP_401_UNAUTHORIZED)
+
+
+class ForbiddenError(AppError):
+    """The authenticated actor is not allowed to perform the action."""
+
+    def __init__(
+        self,
+        message: str = "You do not have permission to perform this action.",
+        *,
+        code: str = "forbidden",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message, code=code, status_code=status.HTTP_403_FORBIDDEN, details=details)
+
+
+class NotFoundError(AppError):
+    """The requested resource does not exist in the actor's scope."""
+
+    def __init__(self, message: str = "Resource not found.", *, code: str = "not_found") -> None:
+        super().__init__(message, code=code, status_code=status.HTTP_404_NOT_FOUND)
+
+
+class ConflictError(AppError):
+    """The request conflicts with current state."""
+
+    def __init__(self, message: str, *, code: str = "conflict") -> None:
+        super().__init__(message, code=code, status_code=status.HTTP_409_CONFLICT)
+
+
+class TooManyRequestsError(AppError):
+    """A rate limit was exceeded."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(
+            "Too many requests. Try again later.",
+            code="rate_limited",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(retry_after)},
+        )
+        self.retry_after = retry_after
 
 
 def _error_response(
@@ -39,6 +93,7 @@ def _error_response(
     code: str,
     message: str,
     details: Any = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     request_id = getattr(request.state, "request_id", None) or get_request_id()
     return JSONResponse(
@@ -51,6 +106,7 @@ def _error_response(
                 "request_id": request_id,
             }
         },
+        headers=headers,
     )
 
 
@@ -65,6 +121,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             code=exc.code,
             message=exc.message,
             details=exc.details,
+            headers=exc.headers,
         )
 
     @app.exception_handler(RequestValidationError)

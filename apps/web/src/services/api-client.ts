@@ -1,7 +1,9 @@
 import { env } from "@/lib/env";
+import { getCsrfToken } from "@/lib/csrf";
 import { ApiError, isApiErrorPayload } from "@/types/api";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export interface ApiRequestOptions extends Omit<RequestInit, "body"> {
   body?: unknown;
@@ -20,8 +22,15 @@ export async function apiRequest<T>(
     requestHeaders.set("Content-Type", "application/json");
   }
 
+  const method = (init.method ?? "GET").toUpperCase();
+  const csrfToken = getCsrfToken();
+  if (csrfToken && !SAFE_METHODS.has(method)) {
+    requestHeaders.set("X-CSRF-Token", csrfToken);
+  }
+
   const response = await fetch(`${env.apiBaseUrl}${path}`, {
     ...init,
+    credentials: "include",
     headers: requestHeaders,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: init.signal ?? AbortSignal.timeout(timeoutMs),

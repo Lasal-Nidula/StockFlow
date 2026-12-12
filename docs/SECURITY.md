@@ -14,13 +14,15 @@ This phase establishes secure defaults, not a complete security program.
 | Frontend security headers | Implemented for content type, framing, referrer, and permissions. |
 | Non-root containers | Implemented in both images. |
 | Dependency and container CI checks | Quality gates implemented; vulnerability scanning is planned. |
-| Authentication | **Not implemented.** |
-| Authorization and tenant resolution | **Not implemented.** |
-| Rate limiting | **Not implemented.** |
-| Database RLS enforcement | Designed; **not implemented**. |
+| Authentication | Implemented: Argon2id, opaque server-side sessions, secure cookies. |
+| Authorization and tenant resolution | Implemented in the service layer with a static permission matrix. |
+| CSRF protection | Implemented with double-submit tokens and `Origin` validation. |
+| Rate limiting | Implemented with PostgreSQL fixed-window counters. |
+| Database RLS enforcement | Implemented for membership and audit data; platform tables are grant-scoped. |
 | Production encryption and key management | Planned for deployment. |
 
-Do not expose this phase to untrusted production traffic.
+Do not expose this phase to untrusted production traffic until a real-database
+security review and deployment review are complete.
 
 ## 2. Security principles
 
@@ -56,30 +58,43 @@ Do not expose this phase to untrusted production traffic.
 - Root and per-app `.env` files are git-ignored.
 - Service-account JSON files, private keys, and `.gcloud` are ignored.
 - Docker build contexts exclude environment files.
-- `SECRET_KEY` is optional only because authentication is not implemented; the
-  authentication phase must fail fast if it is missing outside development.
+- Browser sessions use opaque, hashed tokens; `SECRET_KEY` is reserved for future
+  signing use and is not required by Phase 1.
 
-## 4. Authentication and authorization plan
+## 4. Authentication and authorization
 
-Authentication is not implemented. When it is:
+### Implemented model
 
-- Prefer an established OIDC provider or a reviewed session architecture.
-- Hash passwords with Argon2id if password authentication is offered.
-- Use short-lived access tokens and rotating refresh tokens.
-- Store browser refresh tokens in `HttpOnly`, `Secure`, `SameSite` cookies.
-- Never store tokens in `localStorage`.
-- Enforce MFA for administrative roles.
-- Resolve tenant membership from the server-side identity context after login.
-- Require an explicit membership and role check for every tenant-scoped action.
-- Support immediate session revocation and audit administrative actions.
-- Apply CSRF protection for cookie-authenticated state-changing requests.
+- First-party email/password identity with Argon2id (64 MiB, 3 iterations,
+  parallelism 1 by default) and per-password random salts.
+- Opaque 256-bit session tokens; only SHA-256 hashes are stored.
+- `HttpOnly`, `SameSite=Lax` session cookies; `Secure` and the `__Host-` prefix
+  are required in staging and production.
+- Idle expiry defaults to 12 hours and absolute expiry to 7 days.
+- A readable CSRF cookie plus an `X-CSRF-Token` header protects state-changing
+  requests. `Origin` is checked against the configured allowlist.
+- Login, reset, and invitation requests are rate limited with PostgreSQL-backed
+  fixed windows shared by all API instances.
+- Email verification and password reset use hashed, single-use, expiring tokens.
+- Password changes and resets revoke other active sessions.
+- Login failures use timing equalization to reduce account enumeration.
+- Registration can be disabled with `REGISTRATION_MODE=invite_only`.
 
 ### Authorization model
 
 - Roles are assigned through tenant memberships, not global user flags.
+- Five fixed roles — owner, admin, manager, operator, viewer — map to a static
+  permission matrix.
 - Permissions are checked in services, not only in UI or route guards.
-- Every endpoint documents its required membership and permission.
+- The active tenant is stored on the session and re-validated on every request.
+- Tenant path parameters must match the session's active tenant.
+- Owner transfer is explicit; owners cannot be demoted or removed directly.
 - Tests cover unauthenticated, wrong-tenant, insufficient-role, and valid cases.
+
+### Deferred
+
+- MFA, SSO/OIDC, SCIM, breach-list password checks, device management, and
+  administrative session dashboards.
 
 ## 5. Multi-tenant isolation
 
@@ -89,11 +104,19 @@ The shared-schema strategy requires strict discipline:
 - Tenant identity comes from verified membership, never a raw header or body.
 - Repositories require tenant scope; no unscoped query helpers.
 - Composite indexes and unique constraints include `tenant_id`.
-- PostgreSQL RLS will use a transaction-local `app.tenant_id` setting.
-- The runtime database role must not own tables or bypass RLS.
-- Migrations use a separate owner role.
+- PostgreSQL RLS uses transaction-local `app.tenant_id` and `app.user_id`
+  settings.
+- The runtime database role (`stockflow_app`) does not own tables and cannot
+  bypass RLS.
+- Migrations use a separate owner role (`DATABASE_MIGRATION_URL`).
 - Cross-tenant access tests are mandatory for each domain.
 - Analytics, exports, background jobs, and support tooling are in scope.
+
+Platform exception: `app_user`, `tenant`, `auth_session`, `account_token`,
+`invitation`, and `auth_rate_limit` are not RLS-protected because login, session
+lookup, and invitation acceptance run before tenant context exists. Access is
+limited by database grants and repository query shape. `invitation` lookups by
+token use a high-entropy hash; every other invitation query filters `tenant_id`.
 
 An isolation defect is a critical severity incident.
 

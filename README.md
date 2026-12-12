@@ -1,14 +1,16 @@
 # StockFlow
 
-**Multi-tenant inventory and order management SaaS — initial foundation.**
+**Multi-tenant inventory and order management SaaS — identity foundation.**
 
 StockFlow is organized as a production-oriented monorepo with an independently
 deployable Next.js frontend, a FastAPI backend, PostgreSQL, Docker-based local
 development, and automated quality gates.
 
-> **Current phase:** architecture and tooling initialization only. Authentication,
-> tenant business logic, database business models, APIs beyond health checking,
-> and dashboard features are intentionally not implemented yet.
+> **Current phase:** Phase 1 identity and tenancy foundation is implemented in
+> code. Browser authentication, workspaces, invitations, roles, server-side
+> sessions, audit events, and PostgreSQL row-level security are available.
+> Real-database validation and deployment remain outstanding; do not expose this
+> build to production traffic.
 
 ## Technology stack
 
@@ -17,9 +19,25 @@ development, and automated quality gates.
 | Frontend   | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4     |
 | UI         | shadcn/ui (Radix), Lucide icons, Recharts                         |
 | Backend    | Python 3.13, FastAPI, Pydantic 2, SQLAlchemy 2 (async)           |
-| Database   | PostgreSQL 17, Alembic                                            |
+| Database   | PostgreSQL 17, Alembic, row-level security                        |
 | DevOps     | Docker, Docker Compose, GitHub Actions, Google Cloud-ready design |
 | Testing    | Pytest, Vitest, Testing Library, Playwright                       |
+
+## Phase 1 capabilities
+
+- Email and password registration with Argon2id password hashing.
+- Opaque, server-side sessions delivered through `HttpOnly` cookies.
+- Double-submit CSRF protection with an `Origin` allowlist.
+- Self-serve workspace creation or email invitations.
+- Five tenant roles with a static permission matrix.
+- Active workspace selected server-side and re-validated on every request.
+- Email verification and password reset tokens.
+- Append-only audit events for security-sensitive actions.
+- Database-backed rate limits for credential endpoints.
+- Row-level security for membership and audit data.
+
+The design and threat model are documented in
+[Phase 1 Identity Design](docs/PHASE1_IDENTITY_DESIGN.md).
 
 ## Repository structure
 
@@ -29,7 +47,7 @@ StockFlow/
 │   ├── api/                  # FastAPI application
 │   └── web/                  # Next.js application
 ├── docs/                     # Architecture and operating documentation
-├── infra/postgres/init/      # PostgreSQL initialization scripts
+├── infra/postgres/init/      # Extensions and runtime-role bootstrap
 ├── .github/workflows/        # CI pipeline
 ├── docker-compose.yml        # Local full-stack environment
 ├── Makefile                  # Common development commands
@@ -42,8 +60,8 @@ See [System Architecture](docs/SYSTEM_ARCHITECTURE.md) for the complete design.
 
 - Node.js **24.15+** and npm 10+
 - Python **3.13** (3.12+ supported by the API package)
-- Docker Desktop or Docker Engine with Compose v2 (optional for host-based work)
-- PostgreSQL 17 if you run the database outside Compose
+- PostgreSQL 17, either through Docker Compose or locally
+- Docker Desktop or Docker Engine with Compose v2 (recommended)
 
 ## Quick start
 
@@ -55,8 +73,13 @@ cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
 ```
 
-Replace every placeholder value in `.env` and `apps/api/.env`. These files are
-git-ignored and must never be committed.
+Replace every placeholder. The API uses two database roles:
+
+- the **owner** role applies migrations (`POSTGRES_USER` / `DATABASE_MIGRATION_URL`);
+- `stockflow_app` is the least-privilege **runtime** role (`DATABASE_URL`).
+
+They must use different passwords. These files are git-ignored and must never be
+committed.
 
 ### 2. Install dependencies
 
@@ -68,7 +91,23 @@ python3 -m venv apps/api/.venv
 apps/api/.venv/bin/pip install -e "apps/api[dev]"
 ```
 
-### 3. Run the applications
+### 3. Start PostgreSQL and apply migrations
+
+With Compose:
+
+```bash
+docker compose up -d postgres
+docker compose run --rm api alembic upgrade head
+```
+
+Or against a local PostgreSQL instance that already has the `stockflow_app` role
+and the extensions from `infra/postgres/init`:
+
+```bash
+make migrate
+```
+
+### 4. Run the applications
 
 Terminal 1 — frontend:
 
@@ -85,12 +124,10 @@ make dev-api
 # http://localhost:8000/docs
 ```
 
-The API starts without a database connection because the only endpoint is a
-liveness check. PostgreSQL is required once migrations or data features are added.
+The health endpoint does not touch the database. Registration, login, session,
+and workspace endpoints need PostgreSQL and the applied migrations.
 
-### 4. Run the full Docker stack
-
-Set a strong local password in `.env`, then:
+### 5. Run the full Docker stack
 
 ```bash
 docker compose up --build
@@ -103,11 +140,8 @@ docker compose up --build
 | API docs | http://localhost:8000/docs     |
 | Postgres | localhost:5432                 |
 
-Apply migrations inside the API container when needed:
-
-```bash
-docker compose exec api alembic upgrade head
-```
+Development email is written to the API console (`EMAIL_PROVIDER=console`).
+Verification, reset, and invitation links point to `APP_PUBLIC_URL`.
 
 ## Common commands
 
@@ -121,7 +155,8 @@ docker compose exec api alembic upgrade head
 | `make typecheck`     | TypeScript + mypy                            |
 | `make test`          | Vitest and Pytest                            |
 | `make test-e2e`      | Playwright against the web app               |
-| `make migrate`       | Apply Alembic migrations                     |
+| `make migrate`       | Apply migrations using the host environment  |
+| `make migrate-docker`| Apply migrations inside Compose              |
 | `make migration m="message"` | Create an autogenerated migration    |
 | `make docker-config` | Validate the Compose file                    |
 | `make docker-up`     | Start the Compose stack                      |
@@ -131,11 +166,28 @@ docker compose exec api alembic upgrade head
 Configuration is environment-driven; no credentials are committed.
 
 - Root `.env.example` — Compose orchestration values.
-- `apps/api/.env.example` — API runtime and database settings.
+- `apps/api/.env.example` — API runtime, database roles, and identity settings.
 - `apps/web/.env.example` — public browser configuration.
 
 `NEXT_PUBLIC_` variables are embedded in the frontend at build time. Never place
 a secret in a `NEXT_PUBLIC_` variable.
+
+Production and staging refuse to start unless cookies are secure, the session
+cookie uses the `__Host-` prefix, and `APP_PUBLIC_URL` uses HTTPS.
+
+## Database tests
+
+Unit tests run without PostgreSQL. RLS integration tests run when both URLs are
+set:
+
+```bash
+export TEST_DATABASE_URL=postgresql+asyncpg://stockflow_app:...@localhost:5432/stockflow
+export TEST_OWNER_DATABASE_URL=postgresql+asyncpg://stockflow:...@localhost:5432/stockflow
+make test-api
+```
+
+The application connection in `DATABASE_URL` must use the runtime role, not the
+owner; the test suite asserts that the connected role cannot bypass RLS.
 
 ## Documentation
 
@@ -152,10 +204,10 @@ a secret in a `NEXT_PUBLIC_` variable.
 - Clean Architecture with clear API, service, repository, and persistence boundaries.
 - SOLID and DRY, with shared infrastructure and domain-owned behavior.
 - Feature-first frontend modules and a layer-first backend with vertical domain modules.
-- Shared-schema multi-tenancy with a mandatory tenant discriminator and future RLS.
+- Shared-schema multi-tenancy with a mandatory tenant discriminator and RLS.
 - Explicit, environment-based configuration and least-privilege defaults.
 - Tests at unit, integration, and end-to-end levels.
-- No deployment, business feature, or authentication work in this phase.
+- No deployment or business-domain features in this phase.
 
 ## License
 

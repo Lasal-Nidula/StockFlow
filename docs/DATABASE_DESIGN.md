@@ -2,7 +2,8 @@
 
 ## 1. Status
 
-The database foundation is implemented; business tables are deliberately not.
+The identity and tenancy schema is implemented. Business-domain tables are
+deliberately not.
 
 Current state:
 
@@ -10,11 +11,15 @@ Current state:
 - Async SQLAlchemy engine, session factory, and declarative base.
 - Predictable constraint naming convention.
 - UUID, timestamp, and tenant-scoped mixins.
-- Alembic async migration environment and an empty baseline revision.
-- `pgcrypto` and `citext` extensions enabled at cluster initialization.
+- Alembic async migration environment with baseline, identity, and RLS revisions.
+- `app_user`, `tenant`, `membership`, `invitation`, `auth_session`,
+  `account_token`, `audit_event`, and `auth_rate_limit` tables.
+- `pgcrypto` and `citext` extensions enabled at initialization.
+- Separate migration-owner and runtime (`stockflow_app`) database roles.
+- RLS enabled for `membership` and `audit_event`.
 
-No tenant, user, product, inventory, purchase, order, or analytics table exists
-yet. The logical design below is the approved direction for later phases.
+No product, inventory, purchase, order, or analytics table exists yet. The
+logical design below is the approved direction for later phases.
 
 ## 2. Design principles
 
@@ -55,18 +60,19 @@ FastAPI request
 - `pool_pre_ping` is enabled.
 - `expire_on_commit=False` avoids implicit lazy loads after commit.
 - `autoflush=False` makes flushes explicit.
-- The dependency rolls back on exceptions and never commits automatically.
-- Services define transaction boundaries.
+- A request-scoped unit of work commits after the endpoint returns and rolls
+  back on exceptions. Repositories flush and do not commit.
 - The liveness endpoint does not open a database connection.
 
-Environment variable:
+Environment variables:
 
 ```text
-DATABASE_URL=postgresql+asyncpg://<user>:<password>@<host>:5432/<database>
+DATABASE_URL=postgresql+asyncpg://stockflow_app:<password>@<host>:5432/<database>
+DATABASE_MIGRATION_URL=postgresql+asyncpg://stockflow_owner:<password>@<host>:5432/<database>
 ```
 
-Alembic resolves the same value from application settings; credentials are not
-stored in `alembic.ini`.
+The runtime role cannot own tables or bypass RLS. Alembic resolves the owner URL
+from application settings; credentials are not stored in `alembic.ini`.
 
 ## 4. Multi-tenant relational model
 
@@ -116,7 +122,8 @@ omitted from the diagram for readability.
 
 | Domain | Tables | Notes |
 | --- | --- | --- |
-| Identity | `tenant`, `user`, `membership`, `role`, `membership_role` | Users are global identities; membership is tenant-scoped. |
+| Identity (implemented) | `app_user`, `tenant`, `membership`, `invitation`, `auth_session`, `account_token`, `auth_rate_limit` | Users are global identities; membership is tenant-scoped. |
+| Audit (implemented) | `audit_event` | Append-only history; no foreign keys so records survive identity deletion. |
 | Catalog | `product`, `product_variant`, `category` | SKU unique per tenant. Variants hold price and cost defaults. |
 | Warehousing | `warehouse`, `storage_location` | Warehouse codes unique per tenant. |
 | Inventory | `inventory_level`, `stock_movement`, `stock_reservation` | Quantity per variant/warehouse; movements are append-only. |
@@ -124,7 +131,7 @@ omitted from the diagram for readability.
 | Purchasing | `purchase_order`, `purchase_order_line`, `goods_receipt` | Receiving creates stock movements. |
 | Sales | `sales_order`, `sales_order_line`, `fulfillment`, `return_order` | Reservations and fulfillment are explicit states. |
 | Analytics | `inventory_snapshot`, `sales_daily_summary` | Read models, rebuildable from source events. |
-| Platform | `audit_event`, `outbox_event` | Append-only operational history. |
+| Platform | `outbox_event` | Append-only operational history. |
 
 ### 4.3 Suggested common columns
 
@@ -152,10 +159,29 @@ expected, such as products and orders. Do not add it indiscriminately.
 4. Reject queries whose tenant scope is missing.
 5. Always include `tenant_id` in composite keys and uniqueness rules.
 
-### 5.2 Row-Level Security direction
+### 5.2 Row-Level Security
 
-The API database role will not own tables. It will receive only the privileges
-needed at runtime. A representative policy for future tables:
+The API database role does not own tables and cannot bypass RLS. It receives
+only the privileges needed at runtime. Migrations run under a separate owner
+role.
+
+Implemented policies:
+
+- `membership` — SELECT when the row belongs to the active tenant **or** the
+  current user; writes only when the row belongs to the active tenant.
+- `audit_event` — SELECT when the row belongs to the active tenant; INSERT when
+  the row belongs to the active tenant, or when it is a platform authentication
+  event with a null tenant.
+- Transaction-local `app.tenant_id` and `app.user_id` settings are applied before
+  tenant-owned queries.
+- Missing context yields no rows or a policy violation.
+
+`app_user`, `tenant`, `auth_session`, `account_token`, `invitation`, and
+`auth_rate_limit` are platform tables without RLS. Invitation acceptance and
+session lookup run before tenant context exists; those repositories are limited
+by grants, token hashes, and explicit `tenant_id` filters.
+
+A representative policy for future tables:
 
 ```sql
 ALTER TABLE product ENABLE ROW LEVEL SECURITY;
@@ -211,15 +237,19 @@ Every tenant-owned repository and endpoint must prove:
 
 ## 7. Migrations
 
-### 7.1 Baseline
+### 7.1 Revisions
 
-The repository contains an empty baseline revision:
+The repository contains:
 
 ```text
 apps/api/alembic/versions/20261212_0138-0001_initial_baseline.py
+apps/api/alembic/versions/20261212_1000-0002_identity_tables.py
+apps/api/alembic/versions/20261212_1010-0003_identity_rls.py
 ```
 
-It establishes the revision chain without creating business tables.
+The baseline establishes the revision chain. Revision `0002` creates the identity
+tables and indexes; `0003` enables RLS and grants least-privilege access to
+`stockflow_app` when that role exists.
 
 ### 7.2 Workflow
 
@@ -240,8 +270,10 @@ Rules:
 - Never edit an applied revision in a shared environment.
 - Add data migrations separately from schema changes.
 - Migration files are reviewed and committed.
-- CI validates imports and code quality; database migration tests will be added
-  with the first business tables.
+- CI applies migrations against PostgreSQL 17 and runs the RLS integration tests
+  as the `stockflow_app` role.
+- Use `alembic upgrade head --sql` for offline review when a database is
+  unavailable.
 
 ### 7.3 Deployment migrations
 
@@ -266,8 +298,8 @@ API role.
 The following require approval before implementation:
 
 - Tenant plan and entitlement storage.
-- Whether users can belong to multiple tenants and how switching is audited.
 - Currency and tax strategy per tenant and per order.
 - Serial/lot tracking and expiry support scope.
 - Warehouse transfer and multi-location reservation semantics.
 - Analytics retention windows and export formats.
+- Audit retention enforcement jobs (12/24 month policy is approved; scheduling is not).
