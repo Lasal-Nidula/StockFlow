@@ -8,6 +8,8 @@ Next.js 16 App Router frontend for StockFlow.
   `/forgot-password`, `/reset-password`, `/verify-email`, and
   `/invitations/accept`.
 - Protected workspace shell at `/app`.
+- Catalogue pages at `/app/products`, `/app/warehouses`, and `/app/suppliers`
+  with search, filters, sorting, forms, empty states, and role-gated writes.
 - Typed API access under `src/services`; the client sends cookies and CSRF
   headers automatically.
 - Unit tests with Vitest and E2E tests with Playwright.

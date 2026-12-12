@@ -6,9 +6,9 @@ StockFlow will be built in reviewable phases. Each phase has an explicit scope,
 exit criteria, and security gate. No phase starts until the previous phase is
 approved and its tests pass.
 
-Business features and business database models are intentionally absent until
-Phase 2. Phase 1 identity and tenancy code is implemented; database-level
-verification remains part of the Phase 1 gate.
+Business features arrive phase by phase. Phase 1 identity and tenancy and Phase 2
+catalogue, warehousing, and suppliers are implemented in code; database-level
+verification of the newest migration remains part of the Phase 2 gate.
 
 ## 2. Guiding constraints
 
@@ -69,7 +69,7 @@ deployment, and production data.
 - Secret management is documented and validated outside local development.
 - Session and token lifetimes, rotation, and revocation are documented.
 
-## 5. Phase 2 — Catalog and warehousing
+## 5. Phase 2 — Catalog and warehousing (implemented; verification pending)
 
 ### Scope
 
@@ -81,12 +81,38 @@ deployment, and production data.
 - List filtering, sorting, pagination, and empty/error states.
 - Recharts introduced only for meaningful catalog or utilization summaries.
 
+### Delivered
+
+- Migration `0004` creates the eight tenant-owned tables, composite foreign
+  keys, partial unique indexes, RLS policies, and runtime grants.
+- `/api/v1/tenants/{tenant_id}/...` routes for units, categories, products,
+  variants, warehouses, locations, suppliers, and contacts.
+- Service enforcement of tenant-scoped uniqueness, default-selection rules, and
+  archive/deactivate lifecycle rules.
+- Workspace pages at `/app/products`, `/app/warehouses`, and `/app/suppliers`
+  with search, status filters, sorting, empty states, and role-gated write
+  actions.
+- Schema, service-layer URL, and role-gating tests; database-backed catalogue
+  and cross-tenant tests run when PostgreSQL URLs are configured.
+- The design is recorded in [Phase 2 Catalog Design](PHASE2_CATALOG_DESIGN.md).
+
+No Recharts summary shipped in this phase because no catalogue metric was
+meaningful enough to chart; dashboards remain a Phase 6 concern.
+
 ### Exit criteria
 
 - Tenant-scoped uniqueness (SKU, warehouse code, supplier code) verified.
 - All list/read/write endpoints pass cross-tenant tests.
 - Migration up/down verified on a production-like database.
 - API and UI documentation updated.
+
+### Verification outstanding
+
+- Run `alembic upgrade head` and `alembic downgrade 0003` against PostgreSQL 17
+  with the owner role, then upgrade again.
+- Run the catalogue integration suite with `TEST_DATABASE_URL` and
+  `TEST_OWNER_DATABASE_URL` so the RLS-backed flows execute in CI.
+- Confirm the container build job after the new module imports and pages.
 
 ## 6. Phase 3 — Inventory ledger
 
@@ -214,12 +240,13 @@ A feature is done only when:
 
 ## 13. Immediate next step
 
-Phase 1 is implemented; approval is required after the verifications below.
+Phase 2 is implemented; approval is required after the verifications below.
 
-1. Run backend migrations and the RLS integration suite against PostgreSQL with
-   the least-privilege runtime role.
-2. Confirm the backend CI job (database service, migrations, RLS tests) and the
-   container build job are green.
-3. Review the platform-table exception, password policy, and deployment settings
-   in [Phase 1 Identity Design](PHASE1_IDENTITY_DESIGN.md).
-4. Approve Phase 1 before Phase 2 catalog work begins.
+1. Run `alembic upgrade head`, `alembic downgrade 0003`, and `alembic upgrade
+   head` against PostgreSQL 17.
+2. Run the backend RLS and catalogue integration suites with the
+   least-privilege runtime role, and confirm the CI database and container jobs
+   are green.
+3. Review the Phase 2 catalogue design against the delivered routes, constraints,
+   and lifecycle rules.
+4. Approve Phase 2 before inventory-ledger work begins.

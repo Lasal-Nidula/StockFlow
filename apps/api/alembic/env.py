@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 import app.models  # noqa: F401  (registers shared model metadata)
 import app.modules.auth.models  # noqa: F401  (registers Phase 1 models)
+import app.modules.products.models  # noqa: F401  (registers Phase 2 catalogue models)
+import app.modules.suppliers.models  # noqa: F401  (registers Phase 2 supplier models)
+import app.modules.warehouses.models  # noqa: F401  (registers Phase 2 warehouse models)
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base

@@ -26,6 +26,13 @@ def test_tenant_endpoint_requires_authentication(client: TestClient) -> None:
     assert response.headers["Cache-Control"] == "no-store"
 
 
+def test_catalog_endpoint_requires_authentication(client: TestClient) -> None:
+    response = client.get(f"/api/v1/tenants/{uuid.uuid4()}/products")
+
+    assert response.status_code == 401
+    assert response.headers["Cache-Control"] == "no-store"
+
+
 def test_login_rejects_untrusted_origin(client: TestClient) -> None:
     response = client.post(
         "/api/v1/auth/login",

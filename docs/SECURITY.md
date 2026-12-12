@@ -18,7 +18,8 @@ This phase establishes secure defaults, not a complete security program.
 | Authorization and tenant resolution | Implemented in the service layer with a static permission matrix. |
 | CSRF protection | Implemented with double-submit tokens and `Origin` validation. |
 | Rate limiting | Implemented with PostgreSQL fixed-window counters. |
-| Database RLS enforcement | Implemented for membership and audit data; platform tables are grant-scoped. |
+| Database RLS enforcement | Implemented for membership, audit, and all eight Phase 2 tenant tables; platform tables are grant-scoped. |
+| Catalogue authorization | Implemented with `product:*`, `warehouse:*`, and `supplier:*` permissions enforced in services. |
 | Production encryption and key management | Planned for deployment. |
 
 Do not expose this phase to untrusted production traffic until a real-database
@@ -90,7 +91,9 @@ security review and deployment review are complete.
 - Tenant path parameters must match the session's active tenant.
 - Owner transfer is explicit; owners cannot be demoted or removed directly.
 - Unit tests cover the permission matrix; database-backed cross-tenant tests
-  are part of the Phase 1 verification gate.
+  are part of the Phase 1 and Phase 2 verification gates.
+- Catalogue writes are limited to owner, admin, and manager; operators and
+  viewers retain read access.
 
 ### Deferred
 
@@ -105,6 +108,9 @@ The shared-schema strategy requires strict discipline:
 - Tenant identity comes from verified membership, never a raw header or body.
 - Repositories require tenant scope; no unscoped query helpers.
 - Composite indexes and unique constraints include `tenant_id`.
+- Required Phase 2 parents use composite foreign keys containing `tenant_id`, so
+  a row cannot reference a parent owned by another tenant.
+- Optional category and unit references are validated by services before write.
 - PostgreSQL RLS uses transaction-local `app.tenant_id` and `app.user_id`
   settings.
 - The runtime database role (`stockflow_app`) does not own tables and cannot

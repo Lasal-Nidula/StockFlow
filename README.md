@@ -1,15 +1,16 @@
 # StockFlow
 
-**Multi-tenant inventory and order management SaaS — identity foundation.**
+**Multi-tenant inventory and order management SaaS — identity and catalogue foundation.**
 
 StockFlow is organized as a production-oriented monorepo with an independently
 deployable Next.js frontend, a FastAPI backend, PostgreSQL, Docker-based local
 development, and automated quality gates.
 
-> **Current phase:** Phase 1 identity and tenancy foundation is implemented in
-> code. Browser authentication, workspaces, invitations, roles, server-side
-> sessions, audit events, and PostgreSQL row-level security are available.
-> Real-database validation and deployment remain outstanding; do not expose this
+> **Current phase:** Phase 2 catalogue and warehousing is implemented in code.
+> Browser authentication, workspaces, invitations, roles, server-side sessions,
+> audit events, products, variants, categories, units, warehouses, storage
+> locations, suppliers, and supplier contacts are available. Real-database
+> migration/RLS validation and deployment remain outstanding; do not expose this
 > build to production traffic.
 
 ## Technology stack
@@ -38,6 +39,21 @@ development, and automated quality gates.
 
 The design and threat model are documented in
 [Phase 1 Identity Design](docs/PHASE1_IDENTITY_DESIGN.md).
+
+## Phase 2 capabilities
+
+- Products with variants, SKU/barcode uniqueness per tenant, pricing, and cost.
+- Categories with per-tenant slugs and units of measure.
+- Warehouses with per-tenant codes, default selection, and storage locations.
+- Supplier directory with contacts and one primary contact per supplier.
+- Tenant-scoped CRUD APIs with filtering, sorting, and offset pagination.
+- Workspace pages for products, warehouses, and suppliers, with empty/error
+  states and role-gated write actions.
+- Forced RLS and composite tenant-aware foreign keys on all eight catalogue,
+  warehouse, and supplier tables.
+- Database-backed catalogue tests for CRUD, uniqueness, and cross-tenant access.
+
+The design is documented in [Phase 2 Catalog Design](docs/PHASE2_CATALOG_DESIGN.md).
 
 ## Repository structure
 
@@ -130,7 +146,7 @@ make dev-api
 ```
 
 The health endpoint does not touch the database. Registration, login, session,
-and workspace endpoints need PostgreSQL and the applied migrations.
+workspace, and catalogue endpoints need PostgreSQL and the applied migrations.
 
 ### 5. Run the full Docker stack
 
@@ -182,8 +198,8 @@ cookie uses the `__Host-` prefix, and `APP_PUBLIC_URL` uses HTTPS.
 
 ## Database tests
 
-Unit tests run without PostgreSQL. RLS integration tests run when both URLs are
-set:
+Unit tests run without PostgreSQL. RLS and catalogue integration tests run when
+both URLs are set:
 
 ```bash
 export TEST_DATABASE_URL=postgresql+asyncpg://stockflow_app:...@localhost:5432/stockflow
@@ -203,6 +219,7 @@ owner; the test suite asserts that the connected role cannot bypass RLS.
 - [Deployment](docs/DEPLOYMENT.md)
 - [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
 - [Phase 1 Identity Design](docs/PHASE1_IDENTITY_DESIGN.md)
+- [Phase 2 Catalog Design](docs/PHASE2_CATALOG_DESIGN.md)
 
 ## Engineering principles
 
@@ -212,7 +229,7 @@ owner; the test suite asserts that the connected role cannot bypass RLS.
 - Shared-schema multi-tenancy with a mandatory tenant discriminator and RLS.
 - Explicit, environment-based configuration and least-privilege defaults.
 - Tests at unit, integration, and end-to-end levels.
-- No deployment or business-domain features in this phase.
+- Deployment and later business domains remain out of scope for the current phase.
 
 ## License
 

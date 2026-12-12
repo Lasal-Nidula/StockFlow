@@ -2,8 +2,9 @@
 
 ## 1. Status
 
-The identity and tenancy schema is implemented. Business-domain tables are
-deliberately not.
+The identity, tenancy, catalogue, warehousing, and supplier schemas are
+implemented. Inventory, purchasing, sales, and analytics tables are deliberately
+not.
 
 Current state:
 
@@ -11,15 +12,18 @@ Current state:
 - Async SQLAlchemy engine, session factory, and declarative base.
 - Predictable constraint naming convention.
 - UUID, timestamp, and tenant-scoped mixins.
-- Alembic async migration environment with baseline, identity, and RLS revisions.
+- Alembic async migration environment with baseline, identity, RLS, and Phase 2
+  catalogue revisions.
 - `app_user`, `tenant`, `membership`, `invitation`, `auth_session`,
   `account_token`, `audit_event`, and `auth_rate_limit` tables.
+- `unit_of_measure`, `category`, `product`, `product_variant`, `warehouse`,
+  `storage_location`, `supplier`, and `supplier_contact` tables.
 - `pgcrypto` and `citext` extensions enabled at initialization.
 - Separate migration-owner and runtime (`stockflow_app`) database roles.
-- RLS enabled for `membership` and `audit_event`.
+- RLS enabled for `membership`, `audit_event`, and every Phase 2 tenant table.
 
-No product, inventory, purchase, order, or analytics table exists yet. The
-logical design below is the approved direction for later phases.
+No inventory, purchase, order, or analytics table exists yet. The logical design
+below is the approved direction for later phases.
 
 ## 2. Design principles
 
@@ -124,10 +128,10 @@ omitted from the diagram for readability.
 | --- | --- | --- |
 | Identity (implemented) | `app_user`, `tenant`, `membership`, `invitation`, `auth_session`, `account_token`, `auth_rate_limit` | Users are global identities; membership is tenant-scoped. |
 | Audit (implemented) | `audit_event` | Append-only history; no foreign keys so records survive identity deletion. |
-| Catalog | `product`, `product_variant`, `category` | SKU unique per tenant. Variants hold price and cost defaults. |
-| Warehousing | `warehouse`, `storage_location` | Warehouse codes unique per tenant. |
+| Catalog (implemented) | `unit_of_measure`, `category`, `product`, `product_variant` | SKU and barcode unique per tenant. Variants hold price and cost defaults. |
+| Warehousing (implemented) | `warehouse`, `storage_location` | Warehouse codes unique per tenant; location codes unique per warehouse. |
 | Inventory | `inventory_level`, `stock_movement`, `stock_reservation` | Quantity per variant/warehouse; movements are append-only. |
-| Suppliers | `supplier`, `supplier_contact` | Supplier codes unique per tenant. |
+| Suppliers (implemented) | `supplier`, `supplier_contact` | Supplier codes unique per tenant; one primary contact per supplier. |
 | Purchasing | `purchase_order`, `purchase_order_line`, `goods_receipt` | Receiving creates stock movements. |
 | Sales | `sales_order`, `sales_order_line`, `fulfillment`, `return_order` | Reservations and fulfillment are explicit states. |
 | Analytics | `inventory_snapshot`, `sales_daily_summary` | Read models, rebuildable from source events. |
@@ -146,6 +150,26 @@ updated_at    timestamptz not null default now()
 
 Add `version` (`integer`, optimistic locking) only where concurrent edits are
 expected, such as products and orders. Do not add it indiscriminately.
+
+### 4.4 Phase 2 relationship and uniqueness rules
+
+- Required parents use composite foreign keys that include `tenant_id`:
+  `(tenant_id, product_id)` → `product (tenant_id, id)`,
+  `(tenant_id, warehouse_id)` → `warehouse (tenant_id, id)`, and
+  `(tenant_id, supplier_id)` → `supplier (tenant_id, id)`. Parent tables
+  therefore carry a redundant `UNIQUE (tenant_id, id)`.
+- Optional references (`category_id`, `unit_of_measure_id`, `parent_id`) use
+  single-column foreign keys; services verify same-tenant ownership before
+  writing.
+- Partial unique indexes enforce at most one default variant per product, one
+  default warehouse per tenant, and one primary contact per supplier.
+- Barcode uniqueness is a partial unique index where `barcode IS NOT NULL`.
+- Codes, slugs, SKUs, and barcodes use `citext` so uniqueness is
+  case-insensitive; services normalize stored values to uppercase where
+  appropriate.
+- Deleting a product, variant, warehouse, or supplier archives or deactivates
+  it. Categories and units cannot be deleted while referenced. Storage
+  locations and supplier contacts are hard-deleted.
 
 ## 5. Isolation and security
 
@@ -172,6 +196,10 @@ Implemented policies:
 - `audit_event` — SELECT when the row belongs to the active tenant; INSERT when
   the row belongs to the active tenant, or when it is a platform authentication
   event with a null tenant.
+- Phase 2 tables (`unit_of_measure`, `category`, `product`,
+  `product_variant`, `warehouse`, `storage_location`, `supplier`,
+  `supplier_contact`) — one `<table>_tenant_isolation` policy each, for `ALL`
+  commands, using and checking `tenant_id = app.tenant_id`.
 - Transaction-local `app.tenant_id` and `app.user_id` settings are applied before
   tenant-owned queries.
 - Missing context yields no rows or a policy violation.
@@ -181,15 +209,16 @@ Implemented policies:
 session lookup run before tenant context exists; those repositories are limited
 by grants, token hashes, and explicit `tenant_id` filters.
 
-A representative policy for future tables:
+A representative policy for Phase 2 tables:
 
 ```sql
 ALTER TABLE product ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY tenant_isolation ON product
-  USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
-  WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+CREATE POLICY product_tenant_isolation ON product
+  FOR ALL
+  USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+  WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 ```
 
 The transaction must set `app.tenant_id` from a verified context. A missing or
@@ -245,11 +274,14 @@ The repository contains:
 apps/api/alembic/versions/20261212_0138-0001_initial_baseline.py
 apps/api/alembic/versions/20261212_1000-0002_identity_tables.py
 apps/api/alembic/versions/20261212_1010-0003_identity_rls.py
+apps/api/alembic/versions/20261212_1200-0004_catalog_tables.py
 ```
 
 The baseline establishes the revision chain. Revision `0002` creates the identity
-tables and indexes; `0003` enables RLS and grants least-privilege access to
-`stockflow_app` when that role exists.
+tables and indexes; `0003` enables identity RLS and grants least-privilege access
+to `stockflow_app` when that role exists. Revision `0004` creates the Phase 2
+tables, indexes, composite foreign keys, partial unique indexes, RLS policies,
+and runtime grants.
 
 ### 7.2 Workflow
 

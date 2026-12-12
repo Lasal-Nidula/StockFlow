@@ -1,13 +1,10 @@
-"""Reusable SQLAlchemy model mixins.
-
-Business models are intentionally deferred to a later development phase.
-"""
+"""Reusable SQLAlchemy model mixins."""
 
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import UUID as SqlUUID
-from sqlalchemy import DateTime, func
+from sqlalchemy import DateTime, ForeignKey, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -40,12 +37,12 @@ class TimestampMixin:
 class TenantScopedMixin:
     """Add the tenant discriminator used by the shared-schema strategy.
 
-    Row-level security policies and the foreign key to the future tenants
-    table will be introduced together with the tenant model.
+    The foreign key keeps tenant-owned rows tied to their tenant and lets a
+    tenant deletion cascade cleanly. RLS policies are added by migration.
     """
 
     tenant_id: Mapped[UUID] = mapped_column(
-        SqlUUID(as_uuid=True),
+        ForeignKey("tenant.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

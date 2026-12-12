@@ -22,6 +22,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { WorkspaceNav } from "@/features/workspace/workspace-nav";
 import { isUnauthorized, toErrorMessage } from "@/lib/api-errors";
 import { getSession, logout, switchTenant } from "@/services/auth-service";
 import type { Role, Session } from "@/types/auth";
@@ -132,6 +133,7 @@ export function WorkspaceDashboard() {
           </Link>
 
           <div className="flex items-center gap-3">
+            <WorkspaceNav className="hidden lg:flex" />
             <span className="hidden text-sm text-muted-foreground sm:inline">
               {session.user.email}
             </span>
@@ -283,16 +285,22 @@ export function WorkspaceDashboard() {
 
         <Card className="mt-4">
           <CardHeader>
-            <CardTitle>Phase 1 foundation</CardTitle>
+            <CardTitle>Phase 2 catalogue</CardTitle>
             <CardDescription>
-              Identity and tenancy are in place. Product, inventory, purchasing,
-              and order modules build on this workspace context.
+              Keep products, warehouses, and suppliers ready for inventory and
+              purchasing. Every record stays inside the active workspace.
             </CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-2 text-sm text-muted-foreground">
-            <p>• Sessions are stored server-side and expire automatically.</p>
-            <p>• Roles are enforced by a static permission matrix.</p>
-            <p>• Tenant data is protected with PostgreSQL row-level security.</p>
+          <CardContent className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link href="/app/products">Products</Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/app/warehouses">Warehouses</Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/app/suppliers">Suppliers</Link>
+            </Button>
           </CardContent>
         </Card>
       </main>

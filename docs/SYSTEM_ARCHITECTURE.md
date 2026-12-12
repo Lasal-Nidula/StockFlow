@@ -6,15 +6,17 @@ StockFlow is a multi-tenant inventory and order management SaaS. This document
 describes the target architecture and the foundations already present in the
 repository.
 
-The current phase establishes the identity and tenancy foundation:
+The current implementation includes the identity and tenancy foundation plus the
+Phase 2 catalogue, warehousing, and supplier modules:
 
-- A Next.js web application with a landing page, auth screens, and a protected
-  workspace shell.
-- A FastAPI service with health, authentication, session, and tenant endpoints.
-- PostgreSQL identity tables, row-level security, async SQLAlchemy, and Alembic
-  migrations.
+- A Next.js web application with a landing page, auth screens, a protected
+  workspace shell, and catalogue pages for products, warehouses, and suppliers.
+- A FastAPI service with health, authentication, session, tenant, catalogue,
+  warehouse, and supplier endpoints.
+- PostgreSQL identity and catalogue tables, row-level security, async SQLAlchemy,
+  and Alembic migrations.
 - Docker Compose, CI, testing, and documentation.
-- No business-domain tables or catalog/inventory/order APIs.
+- No inventory, purchasing, order, or analytics tables or APIs.
 
 ## 2. Architecture principles
 
@@ -134,10 +136,13 @@ Client components use hooks and services. Do not fetch inside UI primitives.
 
 ### 5.4 Server and client boundaries
 
-- `"use client"` is limited to the health indicator, the auth forms, and the
-  protected workspace shell.
+- `"use client"` is limited to the health indicator, the auth forms, the
+  protected workspace shell, and the catalogue workspaces.
 - The landing page is a synchronous server component and remains statically
   prerenderable.
+- Catalogue routes under `/app/products`, `/app/warehouses`, and `/app/suppliers`
+  resolve the session on the client, then render list, filter, and form states
+  inside the shared workspace shell.
 - The health call fails soft: an unavailable API renders an offline state rather
   than breaking the page.
 
@@ -195,10 +200,11 @@ not depend on external systems.
 
 ### 6.3 Domain modules
 
-`app/modules/<domain>/` is reserved for the vertical domains: auth, tenants,
-products, inventory, warehouses, suppliers, purchases, orders, and analytics.
-When a domain is implemented, its router, schemas, services, repositories, and
-models must compose the shared layers rather than bypass them.
+`app/modules/<domain>/` holds the vertical domains. `auth` and the Phase 2
+`products`, `warehouses`, and `suppliers` modules are implemented; inventory,
+purchases, orders, and analytics remain reserved. Each domain composes the shared
+layers with its own router, schemas, services, repositories, enums, and models
+rather than bypassing them.
 
 ### 6.4 Transaction policy
 
@@ -245,7 +251,7 @@ Shared database, shared schema, tenant discriminator:
 - Tenant context is populated only after trusted authentication and membership
   resolution.
 - PostgreSQL Row-Level Security provides defense in depth for tenant-owned
-  identity data.
+  identity and catalogue data.
 
 ### 7.2 Rules
 
@@ -266,6 +272,9 @@ Shared database, shared schema, tenant discriminator:
 - The request unit of work applies `app.tenant_id` and `app.user_id` before
   tenant-owned queries and commits before the response is sent.
 - `membership` and `audit_event` have RLS policies.
+- The eight Phase 2 tables have forced RLS policies and explicit repository
+  tenant filters; required parents use composite foreign keys that include
+  `tenant_id`.
 - Platform tables needed before tenant context (`app_user`, `tenant`,
   `auth_session`, `account_token`, `invitation`, `auth_rate_limit`) are protected
   by grants, repository shape, and service checks.
@@ -276,12 +285,14 @@ Shared database, shared schema, tenant discriminator:
 | --- | --- | --- |
 | Backend unit | Pytest | Settings, context, pure services. |
 | Backend integration | Pytest + TestClient + PostgreSQL | Routing, middleware, errors, RLS, cross-tenant isolation. |
-| Frontend unit | Vitest + Testing Library | Components, hooks, utilities. |
+| Frontend unit | Vitest + Testing Library | Components, hooks, services, utilities, role gating. |
 | End-to-end | Playwright | Browser-critical flows against a running app. |
 | CI | GitHub Actions | Lint, types, tests, migrations, build, Compose and images. |
 
 Database-backed integration tests run in CI as the `stockflow_app` runtime role
-and are skipped locally when the test database URLs are not configured.
+and are skipped locally when the test database URLs are not configured. The
+catalogue suite covers CRUD, tenant-scoped uniqueness, cross-tenant reads, and
+viewer write denial.
 
 ## 9. Key architectural decisions
 
@@ -299,7 +310,7 @@ and are skipped locally when the test database URLs are not configured.
 ## 10. Planned extensions
 
 - OIDC/SSO, MFA, and enterprise directory sync.
-- Repository-level tenant filters for each business domain plus RLS policies.
+- Repository-level tenant filters and RLS policies for remaining business domains.
 - Background jobs for reservations, purchase receiving, and analytics projections.
 - Redis for caching and rate limiting when measurements justify it.
 - Object storage for product images and documents.
