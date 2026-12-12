@@ -236,14 +236,14 @@ lists accept `limit` and `offset`.
 
 ## 7. API conventions
 
-These conventions apply when business endpoints are introduced.
+These conventions apply to existing endpoints and future business resources.
 
 ### 7.1 Tenant context
 
 Tenant identity must come from a verified authenticated membership, not from
-request data. `X-Tenant-ID` is reserved for future routing/context negotiation
-only after authentication is implemented. A raw header must never be trusted as
-proof of tenant access.
+request data. The active tenant is stored on the server-side session and switched
+with `POST /auth/session/tenant`. `X-Tenant-ID` remains reserved and is never
+trusted as proof of tenant access.
 
 ### 7.2 Resources and actions
 

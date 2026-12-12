@@ -6,8 +6,9 @@ StockFlow will be built in reviewable phases. Each phase has an explicit scope,
 exit criteria, and security gate. No phase starts until the previous phase is
 approved and its tests pass.
 
-Business features, authentication, and business database models are intentionally
-absent from the initialization phase.
+Business features and business database models are intentionally absent until
+Phase 2. Phase 1 identity and tenancy code is implemented; database-level
+verification remains part of the Phase 1 gate.
 
 ## 2. Guiding constraints
 
@@ -44,19 +45,21 @@ absent from the initialization phase.
 Authentication, tenant CRUD, business models, business endpoints, dashboards,
 deployment, and production data.
 
-## 4. Phase 1 — Identity and tenant foundation
+## 4. Phase 1 — Identity and tenant foundation (implemented; verification pending)
 
 ### Scope
 
 - Authentication provider decision and threat model.
-- `tenant`, `user`, `membership`, `role`, and permission storage.
-- Registration, sign-in, sign-out, session/token rotation, and revocation.
+- `tenant`, `app_user`, `membership`, `invitation`, and permission storage.
+- Registration, sign-in, sign-out, server-side sessions, and revocation.
 - Tenant switching with server-verified membership.
-- Tenant context resolution middleware and dependency.
-- PostgreSQL RLS policies for identity tables.
+- Tenant context resolution dependency and request unit of work.
+- PostgreSQL RLS policies for tenant-owned identity data.
 - Audit events for security-sensitive actions.
 - Rate limiting for authentication endpoints.
 - First tenant-scoped authorization matrix and tests.
+- Login, registration, invitation, verification, and reset web screens.
+- Protected authenticated workspace shell.
 
 ### Exit criteria
 
@@ -211,14 +214,12 @@ A feature is done only when:
 
 ## 13. Immediate next step
 
-Phase 1 requires approval before work begins. The detailed proposal is in
-[Phase 1 Identity Design](PHASE1_IDENTITY_DESIGN.md). It covers:
+Phase 1 is implemented; approval is required after the verifications below.
 
-1. Authentication mechanism and provider.
-2. Session/token strategy for browser clients.
-3. Tenant membership and role model.
-4. RLS transaction-context implementation.
-5. Audit event schema and retention.
-6. Unit-of-work implications for transaction boundaries.
-
-No Phase 1 code should be written until these decisions are approved.
+1. Run backend migrations and the RLS integration suite against PostgreSQL with
+   the least-privilege runtime role.
+2. Confirm the backend CI job (database service, migrations, RLS tests) and the
+   container build job are green.
+3. Review the platform-table exception, password policy, and deployment settings
+   in [Phase 1 Identity Design](PHASE1_IDENTITY_DESIGN.md).
+4. Approve Phase 1 before Phase 2 catalog work begins.

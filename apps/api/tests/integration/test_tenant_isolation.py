@@ -114,11 +114,30 @@ async def test_membership_rows_are_hidden_from_other_tenants(
         await apply_rls_context(
             session,
             tenant_id=second.context.tenant_id,
-            user_id=first.context.user.id,
+            user_id=second.context.user.id,
         )
         visible = (await session.execute(select(Membership))).scalars().all()
 
     assert {row.tenant_id for row in visible} == {second.context.tenant_id}
+
+
+async def test_user_can_discover_own_memberships_without_tenant_context(
+    clean_identity_tables: None,
+) -> None:
+    async with AsyncSessionFactory() as session:
+        first = await _register(session, "first@example.com", "First Tenant")
+        await _register(session, "second@example.com", "Second Tenant")
+
+    async with AsyncSessionFactory() as session:
+        await apply_rls_context(
+            session,
+            tenant_id=None,
+            user_id=first.context.user.id,
+        )
+        visible = (await session.execute(select(Membership))).scalars().all()
+
+    assert {row.tenant_id for row in visible} == {first.context.tenant_id}
+    assert {row.user_id for row in visible} == {first.context.user.id}
 
 
 async def test_cross_tenant_membership_insert_is_rejected(

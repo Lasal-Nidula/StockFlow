@@ -1,16 +1,17 @@
-# Phase 1 — Identity and Tenant Foundation (Design Proposal)
+# Phase 1 — Identity and Tenant Foundation (Design and Implementation)
 
 ## 1. Status
 
-**Proposal — D1 and D3 confirmed; remaining decisions awaiting approval. Not implemented.**
+**Implemented in code; real-database validation pending.**
 
 This document defines the authentication, session, membership, authorization, and
-tenant-isolation design for Phase 1. No Phase 1 code may be written until the
-overall design is approved.
+tenant-isolation design for Phase 1. D1 and D3 were confirmed, and the remaining
+recommendations were approved as the implementation defaults.
 
 Phase 0 delivered structure only. Phase 1 introduces the first tenant-owned
 tables and the first authenticated endpoints, so it is the security-critical
-phase of the project.
+phase of the project. Do not expose the build to production traffic until the
+database and deployment gates pass.
 
 ## 2. Scope
 
@@ -63,6 +64,7 @@ D1 and D3 are the most consequential and are the two questions asked at review.
 | --- | --- | --- |
 | 2026-12-12 | D1 — authentication mechanism | **Confirmed:** first-party email/password with Argon2id, behind an `IdentityProvider` port. |
 | 2026-12-12 | D3 — onboarding model | **Confirmed:** self-serve registration plus email invitations; invitation-only mode remains configurable. |
+| 2026-12-12 | Implementation review | Platform-table exception expanded to `auth_session`, `account_token`, `invitation`, and `auth_rate_limit`; invitation lookup precedes tenant context. Unit of work commits before the response is sent. |
 
 ## 4. D1 — Authentication mechanism
 
@@ -188,7 +190,7 @@ joined_at   timestamptz null
 
 Unique `(tenant_id, user_id)`. Index `(user_id)` for tenant discovery.
 
-**`invitation`** (tenant-owned, RLS)
+**`invitation`** (platform table, not RLS; token lookup precedes tenant context)
 
 ```text
 id           uuid primary key
@@ -206,7 +208,7 @@ created_at   timestamptz not null
 One pending invitation per `(tenant_id, email)` enforced by a partial unique
 index. Tokens are hashed, single-use, and valid for 7 days.
 
-**`auth_session`** (platform table with owner-scoped RLS)
+**`auth_session`** (platform table, not RLS)
 
 ```text
 id                uuid primary key
@@ -225,8 +227,23 @@ revoke_reason     text null
 `active_tenant_id` is advisory: it is re-validated against an active membership
 on every request and cleared when the membership is removed.
 
+**`account_token`** (platform table, not RLS)
+
+```text
+id          uuid primary key
+user_id     uuid not null references app_user(id)
+purpose     text not null        -- email_verify | password_reset
+token_hash  text not null unique
+expires_at  timestamptz not null
+used_at     timestamptz null
+created_at  timestamptz not null
+```
+
+Reset tokens live for 30 minutes; verification tokens live for 24 hours. Both
+are single-use and stored only as hashes.
+
 **`audit_event`** (tenant-owned, RLS, append-only) and **`auth_rate_limit`**
-(internal counters) are defined in sections 9 and 10.
+(internal counters) are defined in sections 12 and 13.
 
 ### Constraints and naming
 
@@ -420,20 +437,22 @@ CREATE POLICY membership_write ON membership
 
 - The `user_id` branch on `membership` SELECT lets a user list their own
   memberships before choosing an active tenant.
-- `auth_session` uses `user_id = current_setting('app.user_id')` for SELECT and
-  UPDATE (revocation), with the runtime role restricted from deleting rows.
-- `invitation` and `audit_event` are strictly tenant-scoped.
-- `audit_event`: the runtime role has `INSERT`/`SELECT` only; `UPDATE` and
-  `DELETE` are revoked. Platform events with `tenant_id IS NULL` are written by
-  a separate system path, not the tenant runtime role.
+- `audit_event` is tenant-scoped for SELECT. The runtime role has `INSERT` and
+  `SELECT` only; `UPDATE` and `DELETE` are revoked. Null-tenant inserts are
+  allowed only for `auth.%` platform events emitted by the identity module.
+- `invitation` is not RLS-protected: accepting a token happens before tenant
+  context exists. Token lookup uses a high-entropy hash and every other query
+  filters `tenant_id` explicitly.
 - Every future tenant-owned table must ship with policies in the same migration
   as the table.
 
 ### Platform table exception
 
-`app_user`, `tenant`, and `auth_rate_limit` are not RLS-protected in Phase 1:
+`app_user`, `tenant`, `auth_session`, `account_token`, `invitation`, and
+`auth_rate_limit` are not RLS-protected in Phase 1:
 
-- They are needed before tenant context exists (login, tenant discovery).
+- They are needed before tenant context exists (login, session lookup, invitation
+  acceptance, tenant discovery, rate limiting).
 - Access is confined to the identity module's repositories.
 - The runtime role has only the grants those queries need.
 - Cross-tenant exposure is prevented by query shape and service checks, then
@@ -450,15 +469,17 @@ implicit transaction would run without tenant context.
 
 Phase 1 revises the rule:
 
-- A `UnitOfWork` dependency opens the transaction, applies the RLS context, and
-  commits after a successful response or rolls back on exception.
+- A function-scoped `UnitOfWork` dependency opens the transaction, applies the
+  RLS context, and commits before the response is sent. It rolls back on
+  exception.
 - Services and repositories **flush**; they do not commit.
-- Use cases that genuinely need multiple transactions must call an explicit
-  `UnitOfWork.new_transaction()` helper that re-applies the context before any
-  query. This is discouraged and reviewed case by case.
+- Audit events and rate-limit counters use short, independent transactions so
+  they survive a rolled-back business transaction.
+- Use cases that genuinely need multiple transactions must re-apply the context
+  before any query. This is discouraged and reviewed case by case.
 - The health endpoint keeps using no database session at all.
-- `SYSTEM_ARCHITECTURE.md` and `DATABASE_DESIGN.md` will be updated in the same
-  change that introduces the unit of work.
+- `SYSTEM_ARCHITECTURE.md` and `DATABASE_DESIGN.md` are updated with the unit of
+  work and the platform-table exception.
 
 This keeps one atomic scope per request and makes isolation impossible to lose
 mid-request.
@@ -479,6 +500,7 @@ All endpoints are under `/api/v1`.
 | `POST` | `/auth/password/change` | Change password; revoke other sessions. |
 | `POST` | `/auth/password/forgot` | Send reset link; generic `202` response. |
 | `POST` | `/auth/password/reset` | Consume reset token; revoke sessions. |
+| `POST` | `/auth/email/verify` | Consume an email verification token. |
 | `POST` | `/auth/invitations/accept` | Accept an invitation and activate membership. |
 
 ### Tenant administration
@@ -489,6 +511,7 @@ All endpoints are under `/api/v1`.
 | `POST` | `/tenants/{tenant_id}/invitations` | `membership:invite` |
 | `PATCH` | `/tenants/{tenant_id}/members/{membership_id}` | `membership:update_role` |
 | `DELETE` | `/tenants/{tenant_id}/members/{membership_id}` | `membership:remove` |
+| `POST` | `/tenants/{tenant_id}/ownership?membership_id=...` | `tenant:transfer_ownership` |
 | `GET` | `/tenants/{tenant_id}/audit-events` | `audit:read` |
 | `PATCH` | `/tenants/{tenant_id}` | `tenant:update` |
 | `DELETE` | `/tenants/{tenant_id}` | `tenant:delete` (soft delete, owner only) |
@@ -531,10 +554,10 @@ auth.register
 auth.login.succeeded
 auth.login.failed
 auth.logout
+auth.email.verified
 auth.password.changed
 auth.password.reset_requested
 auth.password.reset_completed
-session.revoked
 session.tenant_switched
 membership.invited
 membership.invitation_accepted
@@ -543,8 +566,10 @@ membership.removed
 membership.ownership_transferred
 tenant.updated
 tenant.deletion_requested
-rate_limit.exceeded
 ```
+
+Session revocation is recorded on the session row rather than a separate
+`session.revoked` event.
 
 Rules:
 
@@ -554,7 +579,7 @@ Rules:
 - `request_id` links the event to structured logs.
 - Index `(tenant_id, created_at desc)`; add `(action, created_at desc)` for
   security queries.
-- Auth failures record the attempted email hash, not the raw address.
+- Auth failures record a reason code, never the raw email or password.
 - Retention: auth/security events 12 months; tenant business audit 24 months;
   archive to cold storage before deletion. Tenant offboarding deletes after a
   30-day grace period, subject to legal hold.
@@ -574,26 +599,29 @@ auth_rate_limit(bucket text, window_start timestamptz, count integer,
 | --- | --- |
 | Login per IP + email hash | 10 / 15 min |
 | Login per IP | 50 / 15 min |
-| Registration per IP | 5 / hour |
-| Password reset per IP + email hash | 5 / hour |
-| Password reset per IP | 20 / hour |
+| Registration per IP | 20 / hour |
+| Password reset request per IP + email hash | 5 / hour |
+| Password reset request per IP | 20 / hour |
+| Password reset completion per IP | 20 / hour |
 | Invitation per tenant | 100 / hour |
-| Tenant switch per user | 30 / min |
 
 - Checked before Argon2id verification.
-- `429` with `Retry-After`; `rate_limit.exceeded` audited without the raw email.
-- Expired windows are cleaned by a periodic job; a bounded table size is
-  enforced by the cleanup task.
+- `429` responses include `Retry-After`.
+- Tenant switching is not rate limited yet.
+- `RateLimitRepository.clear_expired` exists; wiring a scheduled cleanup job is
+  deferred until a worker or scheduler is added.
 - Replace with a managed limiter (Redis or the load balancer) when traffic or
   multi-region deployment requires it.
 
 ## 14. Email delivery
 
-- `EmailSender` port with `send_verification` and `send_password_reset`.
-- Development: console/file transport; no external account required.
-- Tests: in-memory transport that captures messages.
+- `EmailSender` port with a single `send(EmailMessage)` method.
+- Development: console transport that logs messages; no external account required.
+- Tests: unit tests do not send email; integration tests exercise the console path.
 - Production: a managed provider (SES, SendGrid, or Resend) selected at
-  deployment; credentials come from the secret manager.
+  deployment; credentials come from the secret manager. **No production
+  transport is implemented yet**; `build_email_sender` fails fast for any
+  non-console value, so deployment needs a transport implementation first.
 - Links are built from `APP_PUBLIC_URL`, never from the request `Host` header.
 - Reset and verification tokens are hashed at rest, single-use, and expiring.
 
@@ -611,7 +639,7 @@ ARGON2_TIME_COST=3
 ARGON2_PARALLELISM=1
 PASSWORD_MIN_LENGTH=12
 REGISTRATION_MODE=self_serve        # self_serve | invite_only
-EMAIL_PROVIDER=console              # console | ses | sendgrid | resend
+EMAIL_PROVIDER=console              # implemented: console (future: ses, sendgrid, resend)
 EMAIL_FROM=no-reply@example.com
 ```
 
@@ -620,19 +648,20 @@ All values are environment-driven; no credentials in code. Production must set
 
 ## 16. Migration plan
 
-Each step is a separate reviewed Alembic revision, applied in order:
+Implementation uses three reviewed revisions:
 
-1. `identity_platform_tables` — `app_user`, `tenant`, `auth_rate_limit`.
-2. `tenant_membership` — `membership`, `invitation`.
-3. `auth_sessions` — `auth_session`.
-4. `audit_events` — `audit_event` plus indexes.
-5. `rls_policies` — enable RLS and create policies; grants for
-   `stockflow_app`.
-6. `roles_and_bootstrap` — local/CI role creation and grants, kept out of
-   production migrations if the platform manages roles.
+1. `0001_initial_baseline` — revision chain only.
+2. `0002_identity_tables` — `app_user`, `tenant`, `membership`, `invitation`,
+   `auth_session`, `account_token`, `audit_event`, and `auth_rate_limit`, with
+   indexes and constraints.
+3. `0003_identity_rls` — enable RLS for `membership` and `audit_event`, create
+   policies, and grant least-privilege access to `stockflow_app` when the role
+   exists.
 
-Because the schema is greenfield, no data backfill is required. Downgrades drop
-the objects in reverse order; production rollback should prefer forward fixes.
+Role creation is environment-specific: Compose and CI create `stockflow_app` via
+init scripts or explicit setup, not production migrations. Because the schema is
+greenfield, no data backfill is required. Downgrades drop the objects in reverse
+order; production rollback should prefer forward fixes.
 
 ## 17. Test plan
 
@@ -676,21 +705,22 @@ the objects in reverse order; production rollback should prefer forward fixes.
 
 ## 18. Security gates and exit criteria
 
-Phase 1 is complete only when:
+Phase 1 code is implemented; the database and CI gates remain open until the
+runtime-role test run is green.
 
-- [ ] Approved design decisions D1–D8 are recorded.
-- [ ] All endpoints require a valid session except register, login, forgot,
+- [x] Approved design decisions D1–D8 are recorded.
+- [x] All endpoints require a valid session except register, login, forgot,
       reset, and invitation acceptance.
-- [ ] No route reads tenant identity from a request header or body.
+- [x] No route reads tenant identity from a request header or body.
 - [ ] Cross-tenant tests pass for every endpoint and repository.
 - [ ] RLS is enabled and proven with the runtime role.
-- [ ] Auth rate limits and audit events are active.
-- [ ] Cookies are `HttpOnly`, `Secure` (outside local), and `SameSite=Lax`.
-- [ ] Password hashes use Argon2id with approved parameters.
-- [ ] Session revocation is immediate for role removal and suspension.
-- [ ] Frontend auth screens exist with loading, error, and expired-session
+- [x] Auth rate limits and audit events are active.
+- [x] Cookies are `HttpOnly`, `Secure` (outside local), and `SameSite=Lax`.
+- [x] Password hashes use Argon2id with approved parameters.
+- [x] Session revocation is immediate for role removal and suspension.
+- [x] Frontend auth screens exist with loading, error, and expired-session
       states; no token is stored in browser storage.
-- [ ] Documentation and OpenAPI are updated.
+- [x] Documentation and OpenAPI are updated.
 - [ ] CI is green, including the new database-backed tests.
 
 ## 19. Risks
@@ -710,14 +740,14 @@ Phase 1 is complete only when:
 
 - **D1:** first-party email/password with Argon2id.
 - **D3:** self-serve registration plus email invitations.
+- Defaults approved for implementation: multi-tenant membership, 12-hour idle
+  and 7-day absolute sessions, deferred MFA, and console email transport in
+  development.
 
-### Remaining questions for review
+### Remaining questions for production readiness
 
-1. Must users belong to multiple tenants at launch? The design assumes yes.
-2. Session lifetimes: are 12 hours idle and 7 days absolute acceptable?
-3. Is TOTP MFA required before the first customer, or can it slip to the
-   production-readiness phase?
-4. Which email provider should production use?
-
-No code will be written until these are answered and the overall design is
-approved.
+1. Is TOTP MFA required before the first customer, or can it remain deferred?
+2. Which email provider should production use? Only the console transport is
+   implemented today.
+3. Should users remain able to belong to multiple tenants after launch? The
+   implemented model supports it; product packaging may restrict it later.

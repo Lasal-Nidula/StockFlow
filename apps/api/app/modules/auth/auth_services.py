@@ -97,6 +97,12 @@ class AuthService:
         email = payload.email.lower()
         self._validate_password(payload.password)
 
+        await self._rate_limiter.check(
+            f"register:ip:{ip_address or 'unknown'}",
+            limit=20,
+            window_seconds=60 * 60,
+        )
+
         if await self._users.get_by_email(email) is not None:
             raise ConflictError("An account with this email already exists.", code="email_in_use")
 

@@ -3,8 +3,13 @@
 Next.js 16 App Router frontend for StockFlow.
 
 - TypeScript, Tailwind CSS 4, shadcn/ui (Radix), Recharts.
-- Feature modules under `src/features`.
-- Typed API access under `src/services`.
+- Public landing page with a live API health indicator.
+- Auth screens under the `(auth)` route group: `/login`, `/register`,
+  `/forgot-password`, `/reset-password`, `/verify-email`, and
+  `/invitations/accept`.
+- Protected workspace shell at `/app`.
+- Typed API access under `src/services`; the client sends cookies and CSRF
+  headers automatically.
 - Unit tests with Vitest and E2E tests with Playwright.
 
 ```bash

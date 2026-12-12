@@ -89,7 +89,8 @@ security review and deployment review are complete.
 - The active tenant is stored on the session and re-validated on every request.
 - Tenant path parameters must match the session's active tenant.
 - Owner transfer is explicit; owners cannot be demoted or removed directly.
-- Tests cover unauthenticated, wrong-tenant, insufficient-role, and valid cases.
+- Unit tests cover the permission matrix; database-backed cross-tenant tests
+  are part of the Phase 1 verification gate.
 
 ### Deferred
 
@@ -138,9 +139,10 @@ An isolation defect is a critical severity incident.
 - Credentialed CORS is disabled when a wildcard is configured.
 - Request IDs are length- and character-validated.
 - The API should run behind TLS in every non-local environment.
-- Add HSTS, a Content Security Policy, and rate limiting before production.
+- Add HSTS and a Content Security Policy before production.
 - Enforce request body limits at the proxy and application layers.
-- Add CSRF protection when cookie-based authentication is introduced.
+- Credential endpoints use database-backed rate limits; general API rate
+  limiting is planned.
 
 ### Frontend
 

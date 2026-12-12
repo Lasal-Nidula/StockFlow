@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.db.session import dispose_engine
+from app.middleware.no_store import NoStoreMiddleware
 from app.middleware.request_context import RequestContextMiddleware
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,13 @@ def create_app() -> FastAPI:
     application.add_middleware(
         RequestContextMiddleware,
         header_name=settings.request_id_header,
+    )
+    application.add_middleware(
+        NoStoreMiddleware,
+        path_prefixes=(
+            f"{settings.api_v1_prefix}/auth",
+            f"{settings.api_v1_prefix}/tenants",
+        ),
     )
 
     register_exception_handlers(application)

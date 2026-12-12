@@ -80,6 +80,8 @@ class Settings(BaseSettings):
                 )
             if not self.app_public_url.startswith("https://"):
                 raise ValueError("APP_PUBLIC_URL must use HTTPS outside development.")
+            if self.email_provider == "console":
+                raise ValueError("EMAIL_PROVIDER must be a real transport outside development.")
         return self
 
     @property

@@ -52,6 +52,7 @@ def test_production_cookie_is_secure_and_host_prefixed() -> None:
         cookie_secure=True,
         session_cookie_name="__Host-stockflow_session",
         app_public_url="https://app.example.com",
+        email_provider="resend",
     )
     response = Response()
 

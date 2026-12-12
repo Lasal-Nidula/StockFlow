@@ -31,8 +31,8 @@ AsyncSessionFactory = async_sessionmaker(
 async def get_db_session() -> AsyncIterator[AsyncSession]:
     """Yield a database session and guarantee rollback on failure.
 
-    Transactions are owned by the service layer; this dependency does not
-    commit automatically.
+    The request-scoped unit of work owns the commit. Repositories and services
+    flush only; this dependency closes the session after the response.
     """
     async with AsyncSessionFactory() as session:
         try:

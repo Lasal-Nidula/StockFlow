@@ -6,13 +6,15 @@ StockFlow is a multi-tenant inventory and order management SaaS. This document
 describes the target architecture and the foundations already present in the
 repository.
 
-The current phase establishes structure only:
+The current phase establishes the identity and tenancy foundation:
 
-- A Next.js web application with a landing/status shell.
-- A FastAPI service with a single liveness endpoint.
-- PostgreSQL, async SQLAlchemy, and Alembic wiring.
+- A Next.js web application with a landing page, auth screens, and a protected
+  workspace shell.
+- A FastAPI service with health, authentication, session, and tenant endpoints.
+- PostgreSQL identity tables, row-level security, async SQLAlchemy, and Alembic
+  migrations.
 - Docker Compose, CI, testing, and documentation.
-- No authentication, tenant business logic, business tables, or domain APIs.
+- No business-domain tables or catalog/inventory/order APIs.
 
 ## 2. Architecture principles
 
@@ -41,8 +43,9 @@ flowchart LR
     CI -->|test / build| API
 ```
 
-Current implementations are limited to the web shell, the health endpoint, and
-configuration. Queue, object storage, and analytics are planned extensions.
+Current implementations include the web shell, identity and tenancy endpoints,
+PostgreSQL-backed sessions, and configuration. Queue, object storage, and
+analytics are planned extensions.
 
 ## 4. Monorepo layout
 
@@ -52,7 +55,7 @@ StockFlow/
 │   ├── web/                     # Next.js 16 application
 │   │   ├── src/app/             # App Router routes and layouts
 │   │   ├── src/components/      # ui, layout, shared
-│   │   ├── src/features/        # Nine future domain modules
+│   │   ├── src/features/        # Domain feature modules
 │   │   ├── src/hooks/           # Reusable client hooks
 │   │   ├── src/services/        # API client and service functions
 │   │   ├── src/lib/             # Environment, utilities
@@ -67,10 +70,10 @@ StockFlow/
 │       ├── app/schemas/         # Pydantic contracts
 │       ├── app/services/        # Business orchestration
 │       ├── app/repositories/    # Persistence abstractions
-│       ├── app/middleware/      # Request context
+│       ├── app/middleware/      # Request context and cache-control middleware
 │       ├── app/dependencies/    # FastAPI dependency providers
 │       ├── app/utils/           # Shared utilities
-│       ├── app/modules/         # Nine future vertical domain modules
+│       ├── app/modules/         # Vertical domain modules (auth implemented)
 │       ├── alembic/             # Migration environment and revisions
 │       ├── tests/               # Pytest suites
 │       └── Dockerfile
@@ -131,7 +134,8 @@ Client components use hooks and services. Do not fetch inside UI primitives.
 
 ### 5.4 Server and client boundaries
 
-- `"use client"` is used only for the health indicator and its hook.
+- `"use client"` is limited to the health indicator, the auth forms, and the
+  protected workspace shell.
 - The landing page is a synchronous server component and remains statically
   prerenderable.
 - The health call fails soft: an unavailable API renders an offline state rather
@@ -185,7 +189,7 @@ not depend on external systems.
 | `schemas` | Request/response contracts. | Access persistence. |
 | `services` | Use cases, authorization checks, transaction boundaries. | Build HTTP responses. |
 | `repositories` | SQLAlchemy queries, tenant filters, persistence. | Implement business policy. |
-| `middleware` | Request correlation and cross-cutting HTTP behavior. | Enforce domain authorization. |
+| `middleware` | Request correlation, cache control, and cross-cutting HTTP behavior. | Enforce domain authorization. |
 | `dependencies` | Reusable FastAPI dependency aliases. | Hold business logic. |
 | `utils` | Small, stateless helpers. | Become a miscellaneous dumping ground. |
 
@@ -199,9 +203,13 @@ models must compose the shared layers rather than bypass them.
 ### 6.4 Transaction policy
 
 - The request-scoped session is created by `get_db_session`.
-- The dependency rolls back on exceptions and never commits implicitly.
-- Services own commit/rollback boundaries.
-- Repositories may `flush` but must not commit.
+- A function-scoped unit of work commits after the endpoint returns and before
+  the response is sent, and rolls back on exceptions.
+- Services and repositories `flush` but never commit.
+- Audit events and rate-limit counters use their own short transactions so they
+  survive a rolled-back request.
+- RLS context is applied with transaction-local settings before tenant-owned
+  queries.
 
 ### 6.5 Configuration
 
@@ -236,7 +244,8 @@ Shared database, shared schema, tenant discriminator:
 - Queries are tenant-scoped by repositories.
 - Tenant context is populated only after trusted authentication and membership
   resolution.
-- PostgreSQL Row-Level Security will provide defense in depth.
+- PostgreSQL Row-Level Security provides defense in depth for tenant-owned
+  identity data.
 
 ### 7.2 Rules
 
@@ -250,21 +259,29 @@ Shared database, shared schema, tenant discriminator:
 
 ### 7.3 Current foundation
 
-- `TenantContext` and a tenant `ContextVar` exist with no resolver.
-- `TenantScopedMixin` provides the discriminator column.
-- The policy is documented and ready for the authentication phase.
+- `AuthContext` carries the verified user, active tenant, membership, and CSRF
+  token.
+- The active tenant is stored on the server-side session and re-validated on
+  every request.
+- The request unit of work applies `app.tenant_id` and `app.user_id` before
+  tenant-owned queries and commits before the response is sent.
+- `membership` and `audit_event` have RLS policies.
+- Platform tables needed before tenant context (`app_user`, `tenant`,
+  `auth_session`, `account_token`, `invitation`, `auth_rate_limit`) are protected
+  by grants, repository shape, and service checks.
 
 ## 8. Testing strategy
 
 | Level | Tool | Scope |
 | --- | --- | --- |
 | Backend unit | Pytest | Settings, context, pure services. |
-| Backend integration | Pytest + TestClient | Routing, middleware, errors, OpenAPI. |
+| Backend integration | Pytest + TestClient + PostgreSQL | Routing, middleware, errors, RLS, cross-tenant isolation. |
 | Frontend unit | Vitest + Testing Library | Components, hooks, utilities. |
 | End-to-end | Playwright | Browser-critical flows against a running app. |
-| CI | GitHub Actions | Lint, types, tests, build, Compose and images. |
+| CI | GitHub Actions | Lint, types, tests, migrations, build, Compose and images. |
 
-Database-backed integration tests will be added with the first business models.
+Database-backed integration tests run in CI as the `stockflow_app` runtime role
+and are skipped locally when the test database URLs are not configured.
 
 ## 9. Key architectural decisions
 
@@ -281,8 +298,8 @@ Database-backed integration tests will be added with the first business models.
 
 ## 10. Planned extensions
 
-- Authentication and tenant resolution (OIDC, sessions or short-lived access tokens).
-- Repository-level tenant filters plus PostgreSQL RLS policies.
+- OIDC/SSO, MFA, and enterprise directory sync.
+- Repository-level tenant filters for each business domain plus RLS policies.
 - Background jobs for reservations, purchase receiving, and analytics projections.
 - Redis for caching and rate limiting when measurements justify it.
 - Object storage for product images and documents.

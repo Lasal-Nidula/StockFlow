@@ -41,9 +41,21 @@ def test_production_accepts_hardened_configuration() -> None:
         cookie_secure=True,
         session_cookie_name="__Host-stockflow_session",
         app_public_url="https://app.example.com",
+        email_provider="resend",
     )
 
     assert settings.session_cookie_name.startswith("__Host-")
+
+
+def test_production_rejects_console_email_transport() -> None:
+    with pytest.raises(ValidationError):
+        Settings(
+            environment="production",
+            cookie_secure=True,
+            session_cookie_name="__Host-stockflow_session",
+            app_public_url="https://app.example.com",
+            email_provider="console",
+        )
 
 
 def test_migration_url_prefers_explicit_owner_connection() -> None:

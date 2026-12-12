@@ -34,7 +34,9 @@ cp .env.example .env
 Replace `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`, and any other
 placeholders. Compose fails fast when either database password is missing. The
 PostgreSQL init scripts create the `stockflow_app` runtime role; the owner role
-applies migrations.
+applies migrations. Init scripts run only on a fresh database volume. If the
+volume predates Phase 1, create the role manually or recreate the volume
+(destructive, local data only).
 
 ### 3.2 Start
 
@@ -177,7 +179,8 @@ flowchart LR
 Current CI (`.github/workflows/ci.yml`) performs:
 
 1. Frontend lint, type check, unit tests, production build, and Playwright.
-2. Backend lint, format check, type check, and Pytest.
+2. Backend lint, format check, type check, PostgreSQL-backed migrations, and
+   Pytest including RLS integration tests as the runtime role.
 3. Compose validation and production image builds.
 
 Planned delivery flow:
@@ -213,6 +216,7 @@ Production requirements:
   and an HTTPS `APP_PUBLIC_URL`. Startup fails otherwise.
 - Explicit CORS origins; no wildcards with credentials.
 - A reviewed email provider; the default console transport is development-only.
+  No production transport is implemented yet, so deployment must add one first.
 - Least-privilege Cloud Run service accounts.
 - Separate database roles for migrations and runtime.
 - Structured logs exported to Cloud Logging.

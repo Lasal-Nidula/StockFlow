@@ -107,6 +107,11 @@ and the extensions from `infra/postgres/init`:
 make migrate
 ```
 
+The init scripts run only when Compose creates a fresh `postgres_data` volume.
+If you reuse a volume from before Phase 1, `stockflow_app` will not exist; create
+the role with `infra/postgres/init/02-app-role.sh` or recreate the volume
+(destructive, local data only).
+
 ### 4. Run the applications
 
 Terminal 1 — frontend:

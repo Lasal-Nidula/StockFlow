@@ -10,6 +10,7 @@ def test_session_endpoint_requires_authentication(client: TestClient) -> None:
 
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "session_expired"
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_logout_requires_authentication(client: TestClient) -> None:
@@ -22,6 +23,7 @@ def test_tenant_endpoint_requires_authentication(client: TestClient) -> None:
     response = client.get(f"/api/v1/tenants/{uuid.uuid4()}/members")
 
     assert response.status_code == 401
+    assert response.headers["Cache-Control"] == "no-store"
 
 
 def test_login_rejects_untrusted_origin(client: TestClient) -> None:

@@ -82,8 +82,8 @@ Every tenant-owned table includes:
 tenant_id uuid NOT NULL
 ```
 
-The future `tenant` table is the root. Composite indexes begin with
-`tenant_id`, and tenant-owned unique constraints include it:
+The `tenant` table is the root. Composite indexes begin with `tenant_id`, and
+tenant-owned unique constraints include it:
 
 ```sql
 CREATE UNIQUE INDEX uq_product_tenant_sku
