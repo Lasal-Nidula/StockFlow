@@ -65,10 +65,25 @@ async def run_async_migrations() -> None:
 
     await connectable.dispose()
 
+async def run_async_migrations_with_prepare_disabled() -> None:
+    """Create an async engine and run migrations with prepare disabled."""
+    connectable = async_engine_from_config(
+        config.get_section(config.config_ini_section, {}),
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+
+    connectable = connectable.execution_options(prepare_threshold=0)
+
+    async with connectable.connect() as connection:
+        await connection.run_sync(do_run_migrations)
+
+    await connectable.dispose()
+
 
 def run_migrations_online() -> None:
     """Run migrations using an async connection."""
-    asyncio.run(run_async_migrations())
+    asyncio.run(run_async_migrations_with_prepare_disabled())
 
 
 if context.is_offline_mode():

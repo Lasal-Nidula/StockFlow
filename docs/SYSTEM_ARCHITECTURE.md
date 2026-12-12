@@ -68,7 +68,7 @@ StockFlow/
 │       ├── app/api/v1/          # Versioned routes
 │       ├── app/core/            # Config, logging, errors, tenancy
 │       ├── app/db/              # Engine, sessions, metadata
-│       ├── app/models/          # Shared mixins; no business models yet
+│       ├── app/models/          # Shared mixins; no domain business logic yet
 │       ├── app/schemas/         # Pydantic contracts
 │       ├── app/services/        # Business orchestration
 │       ├── app/repositories/    # Persistence abstractions
