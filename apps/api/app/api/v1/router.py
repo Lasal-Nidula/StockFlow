@@ -4,7 +4,7 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints import health
 from app.modules.auth.router import router as auth_router
-from app.modules.auth.tenant_router import router as tenant_router
+from app.modules.tenants.router import router as tenant_router
 from app.modules.products.router import router as products_router
 from app.modules.suppliers.router import router as suppliers_router
 from app.modules.warehouses.router import router as warehouses_router

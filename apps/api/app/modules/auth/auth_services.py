@@ -6,14 +6,20 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.exceptions import AppError, ConflictError, ForbiddenError, UnauthorizedError
+from app.modules.auth.permissions import require_permission
 from app.modules.auth.audit import AuditService
 from app.modules.auth.context import AuthContext
 from app.modules.auth.email import (
+    ConsoleEmailSender,
+    EmailMessage,
+    build_email_sender,
+    invitation_message,
     build_email_sender,
     password_reset_message,
     verification_message,
@@ -25,7 +31,7 @@ from app.modules.auth.enums import (
     TenantStatus,
     UserStatus,
 )
-from app.modules.auth.models import AccountToken, AppUser, AuthSession, Membership, Tenant
+from app.modules.auth.models import AccountToken, AppUser, AuthSession, Invitation, Membership, Tenant
 from app.modules.auth.rate_limit import RateLimiter
 from app.modules.auth.repositories import (
     AccountTokenRepository,
@@ -668,3 +674,273 @@ class AuthService:
                 return candidate
             candidate = f"{base}-{secrets.token_hex(3)}"
         raise ConflictError("Could not allocate a tenant slug. Try another name.")
+
+    # ── Tenant management delegating to repositories ─────────────────────
+
+    async def list_members(self, auth: AuthContext, *, offset: int, limit: int) -> dict:
+        """List members of the active tenant."""
+        membership = await self._memberships.get(tenant_id=auth.tenant.id, user_id=auth.user.id)  # type: ignore[attr-defined]
+        require_permission(Role(membership.role), "membership:read")
+
+        rows = await self._session.execute(
+            select(Membership, AppUser)
+            .join(AppUser, Membership.user_id == AppUser.id)
+            .where(Membership.tenant_id == membership.tenant_id)
+            .offset(offset)
+            .limit(limit)
+        )
+        items = []
+        for mem, user in rows.all():
+            items.append(
+                {
+                    "membership_id": str(mem.id),
+                    "user_id": str(user.id),
+                    "email": user.email,
+                    "display_name": user.display_name,
+                    "role": mem.role,
+                    "status": mem.status,
+                    "joined_at": mem.joined_at,
+                }
+            )
+        return {"items": items, "total": len(items), "limit": limit, "offset": offset}
+
+    async def invite(self, auth: AuthContext, *, email: str, role: str, ip_address: str | None, user_agent: str | None) -> dict:
+        """Invite an employee to the active tenant."""
+        membership = await self._memberships.get(tenant_id=auth.tenant.id, user_id=auth.user.id)  # type: ignore[attr-defined]
+        from app.core.exceptions import ForbiddenError, ConflictError
+        from app.modules.auth.enums import Role as RoleEnum
+
+        if role is RoleEnum.OWNER:
+            raise ForbiddenError("The owner role cannot be granted through an invitation.", code="owner_invite_forbidden")
+
+        normalized = email.lower()
+        await self._rate_limiter.check(
+            f"invite:tenant:{membership.tenant_id}",
+            limit=100,
+            window_seconds=60 * 60,
+        )
+
+        existing_user = await self._users.get_by_email(normalized)
+        if existing_user is not None:
+            existing_membership = await self._memberships.get(membership.tenant_id, existing_user.id)
+            if existing_membership is not None:
+                raise ConflictError("That person is already a member of this tenant.", code="already_member")
+
+        if await self._invitations.get_pending(membership.tenant_id, normalized) is not None:
+            raise ConflictError("An invitation is already pending for that email.", code="invitation_pending")
+
+        from app.modules.auth.security import generate_token, hash_token
+        raw_token = generate_token()
+        invitation = Invitation(
+            tenant_id=membership.tenant_id,
+            email=normalized,
+            role=role,
+            token_hash=hash_token(raw_token),
+            invited_by=auth.user.id,
+            expires_at=datetime.now(UTC) + timedelta(days=7),
+        )
+        await self._invitations.add(invitation)
+
+        tenant = await self._tenants.get_by_id(membership.tenant_id)
+        if tenant is None:
+            from app.core.exceptions import NotFoundError
+            raise NotFoundError("Tenant not found.", code="tenant_not_found")
+
+        await self._email.send(
+            invitation_message(
+                self._settings,
+                recipient=normalized,
+                tenant_name=tenant.name,
+                role=role,
+                token=raw_token,
+            )
+        )
+        await self._audit.record(
+            "membership.invited",
+            tenant_id=tenant.id,
+            actor_user_id=auth.user.id,
+            target_type="invitation",
+            target_id=invitation.id,
+            metadata={"role": role},
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
+        return {"id": str(invitation.id), "email": invitation.email, "role": role, "expires_at": invitation.expires_at}
+
+    async def list_tenants(self, auth: AuthContext, *, offset: int, limit: int) -> dict:
+        """List all tenants the authenticated user belongs to, with membership info."""
+        rows = await self._session.execute(
+            select(Membership, AppUser)
+            .join(AppUser, Membership.user_id == AppUser.id)
+            .where(Membership.user_id == auth.user.id)
+            .offset(offset)
+            .limit(limit)
+        )
+        items = []
+        for membership_row, user_row in rows.all():
+            items.append(
+                {
+                    "membership_id": str(membership_row.id),
+                    "user_id": str(user_row.id),
+                    "email": user_row.email,
+                    "display_name": user_row.display_name,
+                    "role": membership_row.role,
+                    "status": membership_row.status,
+                    "joined_at": membership_row.joined_at,
+                }
+            )
+        return {"items": items, "total": len(items), "limit": limit, "offset": offset}
+
+    async def get_tenant(self, tenant_id: UUID) -> TenantResponse:
+        """View business details."""
+        tenant = await self._tenants.get_by_id(tenant_id)
+        if tenant is None:
+            from app.core.exceptions import NotFoundError
+            raise NotFoundError("Tenant not found.", code="tenant_not_found")
+        return TenantResponse.model_validate(tenant)
+
+    async def update_tenant(self, auth: AuthContext, *, name: str, ip_address: str | None, user_agent: str | None) -> TenantResponse:
+        """Update business name and settings."""
+        membership = await self._memberships.get(tenant_id=auth.tenant.id, user_id=auth.user.id)  # type: ignore[attr-defined]
+        require_permission(Role(membership.role), "tenant:update")
+
+        tenant = await self._tenants.get_by_id(membership.tenant_id)
+        if tenant is None:
+            from app.core.exceptions import NotFoundError
+            raise NotFoundError("Tenant not found.", code="tenant_not_found")
+
+        tenant.name = name.strip()
+        await self._audit.record(
+            "tenant.updated",
+            tenant_id=tenant.id,
+            actor_user_id=auth.user.id,
+            target_type="tenant",
+            target_id=tenant.id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        return TenantResponse.model_validate(tenant)
+
+    async def list_tenant_members(self, auth: AuthContext, *, offset: int, limit: int) -> dict:
+        """List members of the active tenant."""
+        membership = await self._memberships.get(tenant_id=auth.tenant.id, user_id=auth.user.id)  # type: ignore[attr-defined]
+        require_permission(Role(membership.role), "membership:read")
+
+        rows = await self._session.execute(
+            select(Membership, AppUser)
+            .join(AppUser, Membership.user_id == AppUser.id)
+            .where(Membership.tenant_id == membership.tenant_id)
+            .offset(offset)
+            .limit(limit)
+        )
+        items = []
+        for mem, user in rows.all():
+            items.append(
+                {
+                    "membership_id": str(mem.id),
+                    "user_id": str(user.id),
+                    "email": user.email,
+                    "display_name": user.display_name,
+                    "role": mem.role,
+                    "status": mem.status,
+                    "joined_at": mem.joined_at,
+                }
+            )
+        count = await self._memberships.count_for_tenant(membership.tenant_id)
+        return {"items": items, "total": count, "limit": limit, "offset": offset}
+
+    async def invite_member(self, auth: AuthContext, *, email: str, role: str, ip_address: str | None, user_agent: str | None) -> dict:
+        """Invite an employee to the active tenant."""
+        membership = await self._memberships.get(tenant_id=auth.tenant.id, user_id=auth.user.id)  # type: ignore[attr-defined]
+        from app.core.exceptions import ForbiddenError, ConflictError
+        from app.modules.auth.enums import Role as RoleEnum
+
+        if role is RoleEnum.OWNER:
+            raise ForbiddenError("The owner role cannot be granted through an invitation.", code="owner_invite_forbidden")
+
+        normalized = email.lower()
+        await self._rate_limiter.check(
+            f"invite:tenant:{membership.tenant_id}",
+            limit=100,
+            window_seconds=60 * 60,
+        )
+
+        existing_user = await self._users.get_by_email(normalized)
+        if existing_user is not None:
+            existing_membership = await self._memberships.get(membership.tenant_id, existing_user.id)
+            if existing_membership is not None:
+                raise ConflictError("That person is already a member of this tenant.", code="already_member")
+
+        if await self._invitations.get_pending(membership.tenant_id, normalized) is not None:
+            raise ConflictError("An invitation is already pending for that email.", code="invitation_pending")
+
+        from app.modules.auth.security import generate_token, hash_token
+        raw_token = generate_token()
+        invitation = Invitation(
+            tenant_id=membership.tenant_id,
+            email=normalized,
+            role=role,
+            token_hash=hash_token(raw_token),
+            invited_by=auth.user.id,
+            expires_at=datetime.now(UTC) + timedelta(days=7),
+        )
+        await self._invitations.add(invitation)
+
+        tenant = await self._tenants.get_by_id(membership.tenant_id)
+        if tenant is None:
+            raise NotFoundError("Tenant not found.", code="tenant_not_found")
+
+        await self._email.send(
+            invitation_message(
+                self._settings,
+                recipient=normalized,
+                tenant_name=tenant.name,
+                role=role,
+                token=raw_token,
+            )
+        )
+        await self._audit.record(
+            "membership.invited",
+            tenant_id=tenant.id,
+            actor_user_id=auth.user.id,
+            target_type="invitation",
+            target_id=invitation.id,
+            metadata={"role": role},
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
+        return {"id": str(invitation.id), "email": invitation.email, "role": role, "expires_at": invitation.expires_at}
+
+    async def accept_invitation(self, payload: ..., current: AuthContext, *, ip_address: str | None, user_agent: str | None) -> ...:
+        # This already exists - skip, it's at line 455
+        pass
+
+    async def remove_member(self, auth: AuthContext, *, membership_id: UUID, ip_address: str | None, user_agent: str | None) -> None:
+        """Remove a member from the tenant."""
+        actor_membership = await self._memberships.get(tenant_id=auth.tenant.id, user_id=auth.user.id)  # type: ignore[attr-defined]
+        from app.core.exceptions import ForbiddenError
+
+        target = await self._memberships.get(tenant_id=actor_membership.tenant_id, user_id=membership_id)  # type: ignore[attr-defined]
+        if target is None:
+            from app.core.exceptions import NotFoundError
+            raise NotFoundError("Member not found.", code="member_not_found")
+
+        if Role(target.role) is Role.OWNER:
+            raise ForbiddenError("The owner must transfer ownership before being removed.", code="owner_role_protected")
+
+        tenant_id = target.tenant_id
+        removed_user_id = target.user_id
+        await self._memberships.delete(target)
+        await self._sessions.revoke_for_user_tenant(removed_user_id, tenant_id, reason="membership_removed")
+        await self._audit.record(
+            "membership.removed",
+            tenant_id=tenant_id,
+            actor_user_id=auth.user.id,
+            target_type="membership",
+            target_id=membership_id,
+            metadata={"removed_user_id": str(removed_user_id)},
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )

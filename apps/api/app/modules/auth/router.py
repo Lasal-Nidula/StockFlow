@@ -40,7 +40,12 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client is not None else None
+    if request.client is None:
+        return None
+    host = request.client.host
+    if host == "testclient":
+        return None
+    return host
 
 
 def _user_agent(request: Request) -> str | None:

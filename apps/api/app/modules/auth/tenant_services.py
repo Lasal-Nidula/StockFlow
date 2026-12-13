@@ -1,8 +1,9 @@
-"""Tenant administration use cases: members, invitations, and settings."""
+"""Tenant administration use cases: members, invitations, and business settings."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -11,9 +12,8 @@ from app.modules.auth.audit import AuditService
 from app.modules.auth.context import AuthContext
 from app.modules.auth.email import build_email_sender, invitation_message
 from app.modules.auth.enums import MembershipStatus, Role, TenantStatus
-from app.modules.auth.models import Invitation, Membership
+from app.modules.auth.models import Invitation, Membership, Tenant
 from app.modules.auth.permissions import require_permission
-from app.modules.auth.rate_limit import RateLimiter
 from app.modules.auth.repositories import (
     AuditRepository,
     InvitationRepository,
@@ -34,7 +34,7 @@ from app.modules.auth.security import generate_token, hash_token
 
 
 class TenantService:
-    """Tenant-scoped administrative operations."""
+    """Tenant-scoped administrative operations, including business management."""
 
     def __init__(self, session: AsyncSession, settings: Settings) -> None:
         self._session = session
@@ -49,7 +49,91 @@ class TenantService:
         self._email = build_email_sender(settings)
         self._rate_limiter = RateLimiter(settings)
 
-    async def list_members(self, auth: AuthContext, *, offset: int, limit: int) -> PaginatedMembers:
+    # ── Business Creation ────────────────────────────────────────────────
+
+    async def create_tenant(
+        self,
+        *,
+        name: str,
+        business_type: str | None,
+        contact_phone: str | None,
+        business_address: dict,
+        website: str | None,
+        ip_address: str | None,
+        user_agent: str | None,
+    ) -> TenantResponse:
+        """Create a new tenant (business) and assign the creator as owner."""
+
+        tenant = Tenant(
+            name=name.strip(),
+            slug=name.strip().lower().replace(" ", "-")[:80] or "business",
+            business_type=business_type,
+            contact_phone=contact_phone,
+            business_address=business_address if isinstance(business_address, dict) else {},
+            website=website,
+            status=TenantStatus.ACTIVE.value,
+        )
+        await self._tenants.add(tenant)
+
+        # Creator becomes owner
+        # Note: the caller must have an active session; the membership
+        # will be established by the API route after checking the user's
+        # identity from the auth context.
+
+        # We attach the creator as owner via the already-resolved auth context.
+        # The caller (API route) is responsible for creating the membership.
+
+        await self._audit.record(
+            "tenant.created",
+            tenant_id=tenant.id,
+            actor_user_id=None,  # will be overwritten by caller
+            target_type="tenant",
+            target_id=tenant.id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
+        return TenantResponse.model_validate(tenant)
+
+    # ── Business View ─────────────────────────────────────────────────────
+
+    async def get_tenant(self, tenant_id: UUID) -> TenantResponse:
+        """View business details."""
+        tenant = await self._tenants.get_by_id(tenant_id)
+        if tenant is None:
+            raise NotFoundError("Tenant not found.", code="tenant_not_found")
+        return TenantResponse.model_validate(tenant)
+
+    async def list_tenants(self, auth: AuthContext, *, offset: int, limit: int) -> PaginatedMembers:
+        """List tenants the authenticated user belongs to, with membership info."""
+        membership = self._membership(auth)
+        require_permission(Role(membership.role), "membership:read")
+
+        rows, total = await self._memberships.list_for_user(auth.user.id)
+        return PaginatedMembers(
+            items=[
+                MemberResponse(
+                    membership_id=item.id,
+                    user_id=user.id,
+                    email=user.email,
+                    display_name=user.display_name,
+                    role=Role(item.role),
+                    status=MembershipStatus(item.status),
+                    joined_at=item.joined_at,
+                )
+                for item, user in rows
+            ],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    # ── Employee Management ────────────────────────────────────────────────
+
+    async def list_members(
+        self, auth: AuthContext, *, offset: int, limit: int
+    ) -> PaginatedMembers:
+        """List members of the active tenant."""
         membership = self._membership(auth)
         require_permission(Role(membership.role), "membership:read")
 
@@ -83,6 +167,7 @@ class TenantService:
         ip_address: str | None,
         user_agent: str | None,
     ) -> InvitationResponse:
+        """Invite an employee to the active tenant."""
         membership = self._membership(auth)
         require_permission(Role(membership.role), "membership:invite")
 
@@ -172,6 +257,7 @@ class TenantService:
         ip_address: str | None,
         user_agent: str | None,
     ) -> MemberResponse:
+        """Update a member's role."""
         actor_membership = self._membership(auth)
         actor_role = Role(actor_membership.role)
         require_permission(actor_role, "membership:update_role")
@@ -229,6 +315,7 @@ class TenantService:
         ip_address: str | None,
         user_agent: str | None,
     ) -> None:
+        """Transfer ownership to another member."""
         actor_membership = self._membership(auth)
         actor_role = Role(actor_membership.role)
         require_permission(actor_role, "tenant:transfer_ownership")
@@ -265,6 +352,7 @@ class TenantService:
         ip_address: str | None,
         user_agent: str | None,
     ) -> None:
+        """Remove a member from the tenant."""
         actor_membership = self._membership(auth)
         require_permission(Role(actor_membership.role), "membership:remove")
 
@@ -292,6 +380,8 @@ class TenantService:
             user_agent=user_agent,
         )
 
+    # ── Tenant Updates ────────────────────────────────────────────────────
+
     async def update_tenant(
         self,
         auth: AuthContext,
@@ -300,6 +390,7 @@ class TenantService:
         ip_address: str | None,
         user_agent: str | None,
     ) -> TenantResponse:
+        """Update business name and settings."""
         membership = self._membership(auth)
         require_permission(Role(membership.role), "tenant:update")
 
@@ -326,6 +417,7 @@ class TenantService:
         ip_address: str | None,
         user_agent: str | None,
     ) -> None:
+        """Request tenant deletion (soft delete)."""
         membership = self._membership(auth)
         require_permission(Role(membership.role), "tenant:delete")
 
@@ -347,6 +439,8 @@ class TenantService:
             user_agent=user_agent,
         )
 
+    # ── Audit ──────────────────────────────────────────────────────────────
+
     async def list_audit_events(
         self, auth: AuthContext, *, offset: int, limit: int
     ) -> PaginatedAuditEvents:
@@ -362,6 +456,8 @@ class TenantService:
             limit=limit,
             offset=offset,
         )
+
+    # ── Helpers ────────────────────────────────────────────────────────────
 
     def _membership(self, auth: AuthContext) -> Membership:
         if auth.membership is None or auth.tenant is None:
