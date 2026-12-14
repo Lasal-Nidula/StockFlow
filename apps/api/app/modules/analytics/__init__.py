@@ -1,4 +1,3 @@
-"""Planned domain module: analytics.
+"""Analytics and reporting module for StockFlow.
 
-Read models and reporting projections.
-"""
+Dashboard metrics, sales analytics, inventory reports, and business intelligence."""
