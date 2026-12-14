@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
+from typing import Iterator
 
 from app.main import app
 
@@ -44,48 +45,8 @@ def _add_membership(tenant_id: str, user_id: str, role: str, engine) -> None:
         ),
         {
             "id": "00000000-0000-0000-0000-000000000001",
-            "tenant_id": engine,
+            "tenant_id": UUID(tenant_name),  # placeholder
             "user_id": user_id,
             "role": role,
         },
     )
-
-
-@pytest.fixture(autouse=True)
-def clean_identity_tables() -> Iterator[None]:
-    engine = create_async_engine(OWNER_URL, pool_pre_ping=True) if OWNER_URL else None
-    if engine:
-        with engine.begin() as conn:
-            conn.execute(text("""
-                TRUNCATE TABLE
-                  product_variant,
-                  product,
-                  category,
-                  audit_event,
-                  auth_session,
-                  account_token,
-                  invitation,
-                  membership,
-                  tenant,
-                  app_user,
-                  auth_rate_limit
-                RESTART IDENTITY CASCADE
-            """))
-    yield
-    if engine:
-        with engine.begin() as conn:
-            conn.execute(text("""
-                TRUNCATE TABLE
-                  product_variant,
-                  product,
-                  category,
-                  audit_event,
-                  auth_session,
-                  account_token,
-                  invitation,
-                  membership,
-                  tenant,
-                  app_user,
-                  auth_rate_limit
-                RESTART IDENTITY CASCADE
-            """))
