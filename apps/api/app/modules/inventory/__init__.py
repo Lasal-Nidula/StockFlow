@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
@@ -21,7 +22,7 @@ from sqlalchemy.dialects.postgresql import CITEXT, ENUM
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.models.mixins import TenantScopedMixin, TimestampMixin
+from app.models.mixins import UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin
 from app.modules.warehouses.enums import WarehouseStatus
 from app.modules.products.enums import ProductStatus, VariantStatus
 
@@ -146,7 +147,7 @@ class InventoryMovement(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, 
     )
 
     __table_args__ = (
-        CheckConstraint("quantity != 0", name "movement_nonzero"),
+        CheckConstraint("quantity != 0", name="movement_nonzero"),
         Index("ix_inventory_movement_tenant_product_warehouse", "tenant_id", "product_id", "warehouse_id"),
         Index("ix_inventory_movement_type", "movement_type"),
         Index("ix_inventory_movement_timestamp", "created_at"),
