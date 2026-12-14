@@ -92,6 +92,7 @@ class ProductCreate(BaseModel):
 
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=8000)
+    brand: str | None = None
     category_id: UUID | None = None
     unit_of_measure_id: UUID | None = None
 
@@ -103,6 +104,7 @@ class ProductUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=8000)
+    brand: str | None = None
     category_id: UUID | None = None
     unit_of_measure_id: UUID | None = None
     status: ProductStatus | None = None
@@ -163,6 +165,7 @@ class ProductResponse(BaseModel):
     id: UUID
     category_id: UUID | None
     unit_of_measure_id: UUID | None
+    brand: str | None
     name: str
     description: str | None
     status: ProductStatus
@@ -173,6 +176,7 @@ class ProductResponse(BaseModel):
 
 class ProductDetailResponse(ProductResponse):
     variants: list[ProductVariantResponse] = Field(default_factory=list)
+    image_url: str | None = None
 
 
 class PaginatedUnitsOfMeasure(BaseModel):

@@ -66,6 +66,8 @@ class Category(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     slug: Mapped[str] = mapped_column(CITEXT(), nullable=False)
     description: Mapped[str | None] = mapped_column(Text())
+    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
@@ -103,6 +105,8 @@ class Product(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     )
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text())
+    brand: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
@@ -111,6 +115,7 @@ class Product(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_product_tenant_name"),
         UniqueConstraint("tenant_id", "id", name="uq_product_tenant_id"),
         CheckConstraint(f"status IN ({_in(ProductStatus)})", name="status"),
         Index("ix_product_tenant_status", "tenant_id", "status"),
