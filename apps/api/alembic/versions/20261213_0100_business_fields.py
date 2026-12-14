@@ -1,9 +1,3 @@
-"""Business and tenant field extensions.
-
-Revision ID: 20261213_0100
-Revises: 20261212_1200
-Create Date: """ + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M") + """"
-
 from alembic import op
 import sqlalchemy as sa
 
