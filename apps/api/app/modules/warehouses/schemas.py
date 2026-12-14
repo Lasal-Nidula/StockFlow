@@ -19,6 +19,7 @@ class WarehouseCreate(BaseModel):
     code: str = Field(min_length=1, max_length=32, pattern=CODE_PATTERN)
     name: str = Field(min_length=1, max_length=160)
     address_line1: str | None = Field(default=None, max_length=200)
+    capacity: int | None = Field(default=None, ge=0, le=1000000)  # Max square feet
     address_line2: str | None = Field(default=None, max_length=200)
     city: str | None = Field(default=None, max_length=120)
     region: str | None = Field(default=None, max_length=120)
@@ -35,6 +36,7 @@ class WarehouseUpdate(BaseModel):
 
     code: str | None = Field(default=None, min_length=1, max_length=32, pattern=CODE_PATTERN)
     name: str | None = Field(default=None, min_length=1, max_length=160)
+    capacity: int | None = Field(default=None, ge=0, le=1000000)
     address_line1: str | None = Field(default=None, max_length=200)
     address_line2: str | None = Field(default=None, max_length=200)
     city: str | None = Field(default=None, max_length=120)
@@ -61,6 +63,7 @@ class WarehouseResponse(BaseModel):
     timezone: str
     status: WarehouseStatus
     is_default: bool
+    capacity: int | None
     location_count: int = 0
     created_at: datetime
     updated_at: datetime
