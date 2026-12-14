@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     UniqueConstraint,
     text,
@@ -45,6 +46,12 @@ class Warehouse(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
         default="UTC",
         server_default=text("'UTC'"),
     )
+    capacity: Mapped[int | None] = mapped_column(
+        Integer(),
+        nullable=True,
+        default=None,
+        server_default=text("NULL"),
+    )  # Maximum storage capacity in square feet
     status: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
@@ -73,6 +80,7 @@ class Warehouse(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
             postgresql_where=text("is_default"),
         ),
         Index("ix_warehouse_tenant_status", "tenant_id", "status"),
+        Index("ix_warehouse_tenant_capacity", "tenant_id", "capacity"),
     )
 
 

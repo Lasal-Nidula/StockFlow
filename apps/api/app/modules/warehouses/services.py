@@ -125,6 +125,7 @@ class WarehouseCatalogService:
             timezone=payload.timezone.strip(),
             status=WarehouseStatus.ACTIVE.value,
             is_default=payload.is_default,
+            capacity=payload.capacity,
         )
         await self._warehouses.add(warehouse)
         await self._audit.record(
