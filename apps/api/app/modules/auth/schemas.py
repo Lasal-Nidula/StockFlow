@@ -87,6 +87,15 @@ class TenantResponse(BaseModel):
     status: TenantStatus
 
 
+class TenantResponseFull(TenantResponse):
+    """Tenant response including business fields."""
+
+    business_type: str | None = None
+    contact_phone: str | None = None
+    business_address: dict | None = None
+    website: str | None = None
+
+
 class MembershipResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
