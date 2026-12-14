@@ -917,6 +917,39 @@ class AuthService:
         # This already exists - skip, it's at line 455
         pass
 
+    async def reject_invitation(self, payload: InvitationAcceptRequest, current: AuthContext | None, *, ip_address: str | None, user_agent: str | None) -> dict:
+        """Reject a tenant invitation (revoke it without accepting)."""
+        token_hash = hash_token(payload.token)
+        invitation = await self._invitations.get_by_token_hash(token_hash)
+        if invitation is None:
+            raise AppError(
+                "This invitation is invalid or has expired.",
+                code="invitation_invalid",
+                status_code=400,
+            )
+
+        now = datetime.now(UTC)
+        if invitation.accepted_at is not None or invitation.revoked_at is not None or invitation.expires_at <= now:
+            raise AppError(
+                "This invitation is invalid or has expired.",
+                code="invitation_invalid",
+                status_code=400,
+            )
+
+        invitation.revoked_at = now
+
+        await self._audit.record(
+            "membership.invitation_rejected",
+            tenant_id=invitation.tenant_id,
+            actor_user_id=current.user.id if current else None,
+            target_type="membership",
+            target_id=invitation.id,
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+
+        return {"detail": "Invitation rejected"}
+
     async def remove_member(self, auth: AuthContext, *, membership_id: UUID, ip_address: str | None, user_agent: str | None) -> None:
         """Remove a member from the tenant."""
         actor_membership = await self._memberships.get(tenant_id=auth.tenant.id, user_id=auth.user.id)  # type: ignore[attr-defined]

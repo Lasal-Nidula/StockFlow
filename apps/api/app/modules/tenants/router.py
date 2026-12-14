@@ -217,7 +217,7 @@ async def reject_invitation(
 ) -> dict:
     from app.modules.auth.schemas import InvitationAcceptRequest
     service = AuthService(unit.session, settings)
-    await service.accept_invitation(
+    await service.reject_invitation(
         InvitationAcceptRequest(token=invitation_id),
         current=unit.auth,
         ip_address=None,
