@@ -1,4 +1,4 @@
-"""Planned domain module: purchases.
+"""Purchase management module for StockFlow.
 
-Purchase orders and receiving workflows.
+Purchase orders, goods receiving, and supplier coordination.
 """
