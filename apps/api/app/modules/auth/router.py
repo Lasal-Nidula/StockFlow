@@ -43,6 +43,7 @@ def _client_ip(request: Request) -> str | None:
     if request.client is None:
         return None
     host = request.client.host
+    # TestClient sets host to 'testclient'; real clients have IP addresses
     if host == "testclient":
         return None
     return host
