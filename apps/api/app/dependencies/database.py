@@ -1,4 +1,4 @@
-"""FastAPI dependency providers."""
+                       """FastAPI dependency providers."""
 
 from typing import Annotated
 
