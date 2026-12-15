@@ -1,4 +1,4 @@
-"""Reusable FastAPI dependencies."""
+           """Reusable FastAPI dependencies."""
 
 from app.dependencies.database import DbSession
 
